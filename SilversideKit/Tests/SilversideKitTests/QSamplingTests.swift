@@ -65,6 +65,27 @@ struct QSamplingTests {
         #expect(TrackRipper.qEvery(forReadCost: nil) == 1)
         #expect(TrackRipper.qEvery(forReadCost: 1.05) == 1)
         #expect(TrackRipper.qEvery(forReadCost: 2.2) == 6)
+        #expect(TrackRipper.qEvery(forReadCost: 47.7) == 0)
+    }
+
+    /// A drive that reads far slower with Q (the Plextor PX-708A: 48 times) takes none in the
+    /// first read, and a second of Q from the middle of each track gives the control bits.
+    @Test func takesNoQInTheFirstReadOfAVerySlowDrive() throws {
+        var (ripper, drive, toc) = try ripper { $0.qControl = [2: 0x1] }
+        ripper.qEvery = 0
+        let rip = try ripper.rip(toc.tracks[1])
+        #expect(rip.subchannel?.hasPreEmphasis == true && !rip.qReadInFull)
+        #expect(drive.qSectorsRead == TrackRipper.qSampleSectors)
+    }
+
+    /// An index point in that second still gets the track's whole Q subchannel read.
+    @Test func readsQInFullWhereTheSampleShowsAnIndex() throws {
+        var (ripper, drive, toc) = try ripper { $0.indexes = [2: [1000, 1030]] }
+        ripper.qEvery = 0
+        let rip = try ripper.rip(toc.tracks[1])
+        #expect(rip.qReadInFull && drive.qSectorsRead > 900)
+        let indexes = PregapFinder.indexes(of: toc.tracks[1], in: toc, positions: rip.qPositions, drive: drive)
+        #expect(indexes == [.init(number: 2, sectors: 200), .init(number: 3, sectors: 230)])
     }
 
     /// The rip measures a drive's cost once and keeps it in the profile; a slow one gets sampled reads.
@@ -83,5 +104,12 @@ struct QSamplingTests {
         defer { try? FileManager.default.removeItem(at: slowRoot) }
         #expect(slowEvents.contains { if case .qSubchannelSampled(2.2, 6) = $0 { true } else { false } })
         #expect(slow.report.tracks[1].preEmphasis && slow.report.tracks[1].subchannel?.hasPreEmphasis == true)
+
+        let (slowest, slowestEvents, _, slowestRoot) = try await DiscRipTests().rip(qReadCost: 47.7) {
+            $0.qControl = [2: 0x1]
+        }
+        defer { try? FileManager.default.removeItem(at: slowestRoot) }
+        #expect(slowestEvents.contains { if case .qSubchannelSampled(47.7, 0) = $0 { true } else { false } })
+        #expect(slowest.report.tracks[1].preEmphasis)
     }
 }

@@ -152,7 +152,7 @@ public enum DiscRipEvent: Sendable {
     /// The control bits of every track, after the last one: pre-emphasis, digital copy permitted, four-channel audio.
     case controlBits(String)
     /// The drive reads `readCost` times as long with the Q subchannel, so each track's first
-    /// read takes Q from every `every`-th chunk only (`TrackRipper.qEvery`).
+    /// read takes Q from every `every`-th chunk only, or none with 0 (`TrackRipper.qEvery`).
     case qSubchannelSampled(readCost: Double, every: Int)
     /// A data track is being saved as an ISO image: the fraction read.
     case savingDataTrack(number: Int, fraction: Double)
@@ -544,7 +544,7 @@ public struct DiscRip {
             try? profiles.save(profile)
         }
         ripper.qEvery = TrackRipper.qEvery(forReadCost: profile.qReadCost)
-        if ripper.qEvery > 1, let cost = profile.qReadCost {
+        if ripper.qEvery != 1, let cost = profile.qReadCost {
             events(.qSubchannelSampled(readCost: cost, every: ripper.qEvery))
         }
         var secure = SecureRipper(ripper: ripper)

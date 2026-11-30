@@ -27,6 +27,10 @@ public final class IOKitDrive: CDDrive {
         var bytes = [UInt8](repeating: 0, count: 4096)
         var request = dk_cd_read_toc_t()
         request.format = UInt8(kCDTOCFormatTOC)
+        // MSF, as macOS's driver asks at each mount: with MSF clear, the Plextor PX-712A gave a
+        // TOC whose track numbers failed (GitHub issue 5), and the driver's fix for drives that
+        // give BCD runs only with MSF set. A full TOC's addresses are MSF either way.
+        request.formatAsTime = 1
         do {
             try bytes.withUnsafeMutableBytes { buffer in
                 request.buffer = buffer.baseAddress
@@ -36,7 +40,25 @@ public final class IOKitDrive: CDDrive {
         } catch IOKitDriveError.ioctlFailed(errno: EIO) {
             throw DriveError.tocUnreadable
         }
-        return try TOC(fullTOC: Array(bytes.prefix(Int(request.bufferLength))))
+        let answer = Array(bytes.prefix(Int(request.bufferLength)))
+        do {
+            return try TOC(fullTOC: answer)
+        } catch {
+            // macOS's copy, read when the disc appeared, is what Finder and other rippers use.
+            if let copy = mediaTOC(), let toc = try? TOC(fullTOC: copy) { return toc }
+            throw DriveError.tocInvalid(error, bytes: answer)
+        }
+    }
+
+    /// The full TOC that macOS read when the disc appeared: the IOCDMedia's "TOC" property.
+    private func mediaTOC() -> [UInt8]? {
+        let media = IOServiceGetMatchingService(kIOMainPortDefault, IOBSDNameMatching(kIOMainPortDefault, 0, bsdName))
+        guard media != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(media) }
+        let property = IORegistryEntryCreateCFProperty(media, "TOC" as CFString, kCFAllocatorDefault, 0)
+        guard let data = property?.takeRetainedValue(), CFGetTypeID(data) == CFDataGetTypeID() else { return nil }
+        let bytes = unsafeDowncast(data, to: CFData.self)
+        return [UInt8](UnsafeBufferPointer(start: CFDataGetBytePtr(bytes), count: CFDataGetLength(bytes)))
     }
 
     public func readAudioSectors(at lba: Int, count: Int) throws -> [UInt8] {

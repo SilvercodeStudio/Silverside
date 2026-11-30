@@ -248,9 +248,14 @@ struct DriveSettings: View {
         slot.identity == DriveIdentity(vendor: profile.vendor, product: profile.product, revision: profile.revision)
     }
 
-    /// The drive of a profile, when it holds a disc and nothing else uses it.
+    /// The drive of a profile, when it holds a disc and nothing else uses it. A disc that could
+    /// not be read counts: the report then has the drive's TOC, to see why.
     private func slot(for profile: DriveProfile) -> DriveSlot? {
-        model.drives.first { matches($0, profile) && $0.disc != nil && $0.rip?.isRunning != true && !$0.isBusy }
+        model.drives.first {
+            guard matches($0, profile), $0.rip?.isRunning != true, !$0.isBusy else { return false }
+            if case .failed = $0.discState { return true }
+            return $0.disc != nil
+        }
     }
 
     private func checksHint(for profile: DriveProfile) -> String {

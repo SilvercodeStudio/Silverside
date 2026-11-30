@@ -305,6 +305,7 @@ Built and tested with the simulator, but not yet on hardware:
 - The media type: a CD-RW in a drive (a CD-R shows as one since 2026-10-23). The user has CD-Rs but likely no CD-RW now.
 - Rip on insertion (2026-10-23) with a real disc going in; the demo drive does not go through it.
 - Add to Music (2026-10-23), for 1.0 with the signed build (tried by the user in signed, notarized builds: 0.9.6 on 2026-11-12, and the FLAC copies of 0.9.9 on 2026-11-17, a few ways, all fine): the Automation prompt (the app's `NSAppleEventsUsageDescription`, with `osascript` as the child process), and Music's answer for several files. The hardened runtime is on since 2026-11-04, with the `com.apple.security.automation.apple-events` entitlement (from the build setting `AUTOMATION_APPLE_EVENTS`; a debug build has both); not yet tried in a signed, notarized build.
+- Two fixes from one user's Plextors (2026-11-30), not yet tried on those drives: the full TOC read with MSF set, BCD read, and macOS's copy as a fallback, for the PX-712A (GitHub issue 5: "invalidTrackNumbers" on an Enhanced CD that Finder and XLD read); and no Q in the first read where Q costs 4 times or more, for the PX-708A (issue 6: Q cost 48 times, rips at 0.3×). The MSF change touches every drive: try a plain CD and an Enhanced CD on the user's drives before a release.
 
 Discs that are not yet fully verified:
 

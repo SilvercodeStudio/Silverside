@@ -291,7 +291,14 @@ extension RipReport {
 extension TrackRipper {
     /// The log's line for a rip whose first reads take Q from some chunks only.
     public static func qSamplingSummary(readCost: Double, every: Int) -> String {
-        String(
+        guard every > 0 else {
+            return String(
+                format: "Q subchannel: this drive reads %.1f times as long with it, so each track's first read"
+                    + " takes none, a read of 1 second from the middle of the track gives its control bits,"
+                    + " and the track's Q is read in full where an index point shows there",
+                readCost)
+        }
+        return String(
             format: "Q subchannel: this drive reads %.1f times as long with it, so each track's first read"
                 + " takes it from one chunk in %d, and reads it in full where an index point shows",
             readCost, every)

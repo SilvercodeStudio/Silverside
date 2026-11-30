@@ -185,6 +185,9 @@ public enum DriveError: Error, Equatable, CustomStringConvertible {
     case readFailed(lba: Int)
     /// The drive cannot read the TOC. After many failed reads, a drive can stay in this state.
     case tocUnreadable
+    /// The drive gave a TOC that makes no sense, and macOS's own copy of it did not either:
+    /// the drive's bytes, for a drive report (`DriveReport`).
+    case tocInvalid(TOCError, bytes: [UInt8])
     /// Nothing is written on the disc (`DiscStatus.blank`): a CD-R or CD-RW, if the drive says.
     case blankDisc(DiscMediaType?)
 
@@ -193,6 +196,7 @@ public enum DriveError: Error, Equatable, CustomStringConvertible {
         case .sectorOutOfRange(let lba): "Sector \(lba) is outside the disc"
         case .readFailed(let lba): "Cannot read sector \(lba)"
         case .tocUnreadable: "The drive cannot read the disc's TOC. Eject the disc and insert it again."
+        case .tocInvalid(let error, _): error.description
         case .blankDisc(let media): "The disc is a blank \(media?.description ?? "CD-R or CD-RW"), with nothing to rip."
         }
     }

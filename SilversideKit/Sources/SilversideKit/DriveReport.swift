@@ -22,7 +22,8 @@ public struct DriveReport: Codable, Sendable {
     /// The drive's IOKit registry: device and protocol characteristics, and the USB bridge's.
     public var registry: [String: String]
     public var profile: DriveProfile?
-    /// The disc in the drive: its CTDB TOC and disc ID. No audio.
+    /// The disc in the drive: its CTDB TOC and disc ID, or the drive's TOC in hex
+    /// ("fullTOC") when it makes no sense. No audio.
     public var disc: [String: String] = [:]
     public var checks: [Check] = []
 
@@ -52,7 +53,13 @@ public struct DriveReport: Codable, Sendable {
 
         var toc: TOC?
         run("Read the TOC") {
-            toc = try drive.readTOCUnlessBlank()
+            do {
+                toc = try drive.readTOCUnlessBlank()
+            } catch DriveError.tocInvalid(let error, let bytes) {
+                // The drive's answer as it came, to see what it got wrong.
+                disc = ["fullTOC": bytes.map { String(format: "%02x", $0) }.joined()]
+                throw error
+            }
             let data = toc!.tracks.count - toc!.audioTracks.count
             return (true, "\(toc!.audioTracks.count) audio tracks, \(data) data tracks, lead-out at \(toc!.leadOutLBA)")
         }

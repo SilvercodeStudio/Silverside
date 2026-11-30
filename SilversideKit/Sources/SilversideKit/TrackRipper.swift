@@ -59,14 +59,24 @@ public struct TrackRipper {
     /// at half speed with Q (`DriveProfile.qReadCost`), so they take it from some chunks only:
     /// enough frames for the control bits, and for any index that lasts longer than
     /// `qEvery + 1` chunks. A track where those frames show an index after 01 then has its whole
-    /// Q subchannel read, so that a shorter index next to it is not missed.
+    /// Q subchannel read, so that a shorter index next to it is not missed. With 0, the first
+    /// read takes no Q, and the track's Q comes from a read of its own, `qSampleSectors` from its
+    /// middle, before the audio.
     public var qEvery = 1
+
+    /// The sectors of Q that a track gets when its first read takes none (`qEvery` 0): 1
+    /// second, from the middle of the track, away from the audio around it that a drive may
+    /// still hold. The PX-708A gave 11 valid frames in 100, enough for the control bits.
+    static let qSampleSectors = 75
 
     /// `qEvery` for a drive whose reads with Q take this many times as long as without, or
     /// 1 if they cost little more (MATSHITA and ASUS: no more; GUC0N and PLDS DS8A5SH: 2.2).
+    /// A drive that slows down far more takes no Q in the first read at all (0): the Plextor
+    /// PX-708A read 48 times as long with Q, so a chunk with Q in 6 slowed every read to 0.3×,
+    /// the drive speeding up and slowing down again for each (GitHub issue 6).
     public static func qEvery(forReadCost cost: Double?) -> Int {
         guard let cost, cost >= 1.6 else { return 1 }
-        return 6
+        return cost >= 4 ? 0 : 6
     }
 
     /// Samples read before and after each track, so other offsets can be checked.
@@ -118,6 +128,14 @@ public struct TrackRipper {
         let positions = (start - margin)..<(start + length + margin)
         var read: AudioReader.Read
         var flagged: [Int]?
+        // On a drive where Q is costly, a short read of the track's own Q, before its audio.
+        var sampled = [QSubchannel]()
+        if readsQ && qEvery == 0 {
+            let count = min(Self.qSampleSectors, sectors.count)
+            let first = sectors.lowerBound + (sectors.count - count) / 2
+            sampled = try reader.readQ(first..<(first + count))
+        }
+        let firstReadQ = readsQ && qEvery > 0
         let readOffset = reader.readOffset
         let report = progress.map { progress in
             { (read: ReadProgress) in
@@ -129,16 +147,17 @@ public struct TrackRipper {
             }
         }
         if readsC2,
-            let withC2 = try? reader.read(positions, withC2: true, withQ: readsQ, qEvery: qEvery, progress: report)
+            let withC2 = try? reader.read(
+                positions, withC2: true, withQ: firstReadQ, qEvery: qEvery, progress: report)
         {
             // Flags that the drive gave count even if some chunks came without them.
             (read, flagged) = (withC2, withC2.c2Available || !withC2.flagged.isEmpty ? withC2.flagged : nil)
         } else {
-            read = try reader.read(positions, withC2: false, withQ: readsQ, qEvery: qEvery, progress: report)
+            read = try reader.read(positions, withC2: false, withQ: firstReadQ, qEvery: qEvery, progress: report)
         }
-        var frames = read.q
+        var frames = read.q + sampled
         var qReadInFull = false
-        if readsQ && qEvery > 1
+        if readsQ && qEvery != 1
             && frames.contains(where: { $0.position.map { $0.track == track.number && $0.index >= 2 } ?? false })
         {
             let full = try reader.readQ(sectors) { done, count in

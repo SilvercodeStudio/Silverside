@@ -5,6 +5,20 @@ command-line tool.
 
 ## 0.9.10 (not released yet)
 
+### Fixed
+
+- Some drives, such as the Plextor PX-712A, could not read a disc's table of
+  contents, and the app said "invalidTrackNumbers". Silverside now asks for it
+  as macOS does, reads one that a drive gives as on the disc (in BCD), and
+  otherwise uses macOS's own copy. If none of them makes sense, the message
+  says what is wrong with it.
+- Rips were very slow with a drive that reads the Q subchannel very slowly,
+  such as the Plextor PX-708A, and the drive kept speeding up and slowing
+  down. On such a drive, each track's first read now takes no Q, and 1 second
+  of Q from the middle of the track gives its control bits.
+- Test Drive in Settings › Drives also works with a disc that could not be
+  read, and the drive report then has the drive's table of contents.
+
 ## 0.9.9 (2026-11-19)
 
 ### Added

@@ -41,5 +41,21 @@ struct DriveReportTests {
         #expect(report.disc["musicBrainzDiscID"] == toc.musicBrainzDiscID)
         #expect(report.checks.first { $0.name.hasPrefix("Read past") }?.result.hasPrefix("does not read") == true)
         #expect(!report.mac.isEmpty)
+        #expect(report.qFrames == nil)
+    }
+
+    /// Q frames that fail their CRC go into the report as they came, from two reads.
+    @Test func keepsTheQFramesThatFail() throws {
+        let (toc, samples) = try makeDisc(trackSectors: [12_000, 14_000])
+        let drive = SimulatedDrive(toc: toc, samples: samples)
+        drive.badCRCQSectors = [105, 150]
+        var report = DriveReport(registry: [:], profile: nil)
+        report.check(drive)
+        let check = try #require(report.checks.first { $0.name.hasPrefix("Q subchannel") })
+        #expect(check.passed && check.result == "98 of 100 frames valid; read again, 98, 98 valid in both")
+        let frames = try #require(report.qFrames)
+        #expect(frames.count == 100 && frames[0].hasPrefix("100 ") && frames[0].hasSuffix("+"))
+        let bad = frames[5].split(separator: " ")
+        #expect(bad[0] == "105" && bad[1].count == 25 && bad[1].hasSuffix("-") && bad[1] == bad[2])
     }
 }

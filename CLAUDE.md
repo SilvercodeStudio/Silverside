@@ -26,7 +26,7 @@ make core        # swift build --package-path SilversideKit
 make build       # xcodebuild the app (CONFIG=Release for a universal build)
 make run         # build and start the app through open (scripts/run-app.sh: never run the executable inside an app from a shell, or it joins the terminal's process coalition, and the Dock's Stop or Force Quit can end tmux and the shells), waiting until it quits; ARGS='...' passes launch arguments
 make rip-art     # render the Rip button's pictures after SilversideRipIcon.icon changes
-scripts/commit-id.sh   # the Git commit of a build, "-dirty" with changes not committed (SilversideVersion.commit)
+scripts/commit-id.sh   # the Git commit of a build, "-dirty" with changes not committed but SilversideKit/Package.resolved, which Xcode changes (SilversideVersion.commit; make dist refuses a "-dirty" tree)
 make format      # swift-format in place (.swift-format: 4 spaces, 120 columns)
 make lint        # swift-format lint --strict, no trailing whitespace in text files (.editorconfig trims it), and one version (scripts/version.sh check); must be clean
 scripts/version.sh [set 0.9.8 | next]   # the version, in the app's project and SilversideVersion.string; next starts the version after a release

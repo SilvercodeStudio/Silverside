@@ -35,7 +35,8 @@ DMGBUILD_ENV=build/tools/dmgbuild-1.6.7
 PYTHON="${PYTHON:-python3}"
 
 DIRTY=0
-if [ -n "$(git status --porcelain)" ]; then
+# The same test as the commit the build records, so a build that passes it is not "-dirty".
+if case "$(scripts/commit-id.sh)" in *-dirty) true ;; *) false ;; esac; then
     if [ "${ALLOW_DIRTY:-0}" != 1 ]; then
         echo "There are changes that are not committed. Commit them, or set ALLOW_DIRTY=1 for a try."
         exit 1

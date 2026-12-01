@@ -25,6 +25,12 @@ public struct DriveReport: Codable, Sendable {
     /// The disc in the drive: its CTDB TOC and disc ID, or the drive's TOC in hex
     /// ("fullTOC") when it makes no sense. No audio.
     public var disc: [String: String] = [:]
+    /// The Q check's frames, when some of them fail their CRC: one line for each sector, its
+    /// LBA, then the frame's 12 bytes in hex from each of two reads, each with "+" if valid
+    /// and "-" if not. Two Plextors failed 89 of 100 (GitHub issue 6): frames that fail in
+    /// both reads, and alike, point to a layout that Silverside reads wrong; frames that
+    /// change from read to read, to a drive that reads the subchannel badly.
+    public var qFrames: [String]?
     public var checks: [Check] = []
 
     public init(registry: [String: String], profile: DriveProfile?) {
@@ -91,9 +97,21 @@ public struct DriveReport: Codable, Sendable {
             )
         }
         run("Q subchannel, 100 sectors") {
-            let frames = try drive.readQSubchannel(at: first.startLBA + 100, count: 100)
+            let start = first.startLBA + 100
+            let frames = try drive.readQSubchannel(at: start, count: 100)
             let valid = frames.filter(\.isValid).count
-            return (valid > 0, "\(valid) of \(frames.count) frames valid")
+            guard valid < frames.count else { return (true, "\(valid) of \(frames.count) frames valid") }
+            let again = try drive.readQSubchannel(at: start, count: frames.count)
+            let both = zip(frames, again).filter { $0.isValid && $1.isValid }.count
+            func hex(_ frame: QSubchannel) -> String {
+                frame.bytes.map { String(format: "%02x", $0) }.joined() + (frame.isValid ? "+" : "-")
+            }
+            qFrames = zip(frames, again).enumerated().map { "\(start + $0) \(hex($1.0)) \(hex($1.1))" }
+            return (
+                valid > 0,
+                "\(valid) of \(frames.count) frames valid; read again, \(again.filter(\.isValid).count), "
+                    + "\(both) valid in both"
+            )
         }
         run("Read past the lead-out (overread)") {
             do {

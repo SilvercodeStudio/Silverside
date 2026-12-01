@@ -18,6 +18,9 @@ command-line tool.
   of Q from the middle of the track gives its control bits.
 - Test Drive in Settings › Drives also works with a disc that could not be
   read, and the drive report then has the drive's table of contents.
+- A drive switched on or plugged in while Silverside was in front, with no
+  disc in it, did not show until you switched to another app and back, or put
+  a disc in. It now shows at once.
 
 ## 0.9.9 (2026-11-19)
 

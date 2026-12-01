@@ -170,7 +170,7 @@ final class AppModel {
         #endif
         _ = updater
         if selection == nil { selection = drives.first.map { .drive($0.id) } }
-        watcher = DiskWatcher { [weak self] in self?.discsChanged() }
+        watcher = DiskWatcher { [weak self] in self?.devicesChanged() }
         keepAwakeWhileWorking()
         observers.append(
             NotificationCenter.default.addObserver(
@@ -642,7 +642,9 @@ final class AppModel {
         slot.ripOnInsertNote = nil
     }
 
-    private func discsChanged() {
+    /// A disc or a drive came or went. `refreshDrives` keeps each drive that is still there as
+    /// it is, so a rip on another drive goes on.
+    private func devicesChanged() {
         // A disc that just appeared is not yet the console user's: give cddafs a moment.
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1))

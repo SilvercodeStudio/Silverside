@@ -294,8 +294,9 @@ extension TrackRipper {
         guard every > 0 else {
             return String(
                 format: "Q subchannel: this drive reads %.1f times as long with it, so each track's first read"
-                    + " takes none, a read of 1 second from the middle of the track gives its control bits,"
-                    + " and the track's Q is read in full where an index point shows there",
+                    + " takes none, a read of the track's last second gives its control bits (another second"
+                    + " further back where those frames are too few), and the track's Q is read in full where"
+                    + " an index point shows there",
                 readCost)
         }
         return String(

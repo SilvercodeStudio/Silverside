@@ -60,14 +60,33 @@ public struct TrackRipper {
     /// enough frames for the control bits, and for any index that lasts longer than
     /// `qEvery + 1` chunks. A track where those frames show an index after 01 then has its whole
     /// Q subchannel read, so that a shorter index next to it is not missed. With 0, the first
-    /// read takes no Q, and the track's Q comes from a read of its own, `qSampleSectors` from its
-    /// middle, before the audio.
+    /// read takes no Q, and the track's Q comes from short reads of its own before the audio
+    /// (`qSampleWindows`).
     public var qEvery = 1
 
-    /// The sectors of Q that a track gets when its first read takes none (`qEvery` 0): 1
-    /// second, from the middle of the track, away from the audio around it that a drive may
-    /// still hold. The PX-708A gave 11 valid frames in 100, enough for the control bits.
+    /// The sectors of each read of Q that a track gets when its first read takes none (`qEvery`
+    /// 0): 1 second. The PX-708A gave 11 valid frames in 100, so about 8.
     static let qSampleSectors = 75
+
+    /// The valid frames of the track itself that those reads must find, for its control bits,
+    /// before they stop.
+    static let qSampleFrames = 5
+
+    /// Where those reads go, in order, until they find `qSampleFrames`: the last second of
+    /// `sectors` first, since an index after 01 lasts to the track's end and so shows there
+    /// wherever it starts; then a second ending 2, 4, 8, and 16 seconds before the end, past
+    /// damage; last the middle. A track shorter than these reads gets one read of it all.
+    /// `sampleQ` starts them again before the next track's pregap, when it finds one.
+    static func qSampleWindows(of sectors: Range<Int>) -> [Range<Int>] {
+        let count = min(qSampleSectors, sectors.count)
+        let ends = [0, 150, 300, 600, 1200].map { sectors.upperBound - $0 }.filter { $0 - count >= sectors.lowerBound }
+        let middle = sectors.lowerBound + (sectors.count - count) / 2
+        var windows = [Range<Int>]()
+        for window in ends.map({ ($0 - count)..<$0 }) + [middle..<(middle + count)] where !windows.contains(window) {
+            windows.append(window)
+        }
+        return windows
+    }
 
     /// `qEvery` for a drive whose reads with Q take this many times as long as without, or
     /// 1 if they cost little more (MATSHITA and ASUS: no more; GUC0N and PLDS DS8A5SH: 2.2).
@@ -99,6 +118,37 @@ public struct TrackRipper {
         return (index == 0, index == audio.count - 1)
     }
 
+    /// A track's Q frames from short reads (`qSampleWindows`), for a first read that takes
+    /// none. A track's range ends with the next track's pregap, whose frames name the next
+    /// track: where the reads find such frames, the pregap's start is found (`PregapFinder`),
+    /// and the reads start again from there, so that an index that ends at the pregap shows.
+    /// A pregap of 10 seconds after an index of 3 put every fixed read in the pregap or
+    /// before the index.
+    func sampleQ(of track: TOC.Track, in sectors: Range<Int>) throws -> [QSubchannel] {
+        let toc = reader.toc
+        let next = toc.tracks.firstIndex(of: track).flatMap { $0 + 1 < toc.tracks.count ? toc.tracks[$0 + 1] : nil }
+        var windows = Self.qSampleWindows(of: sectors)
+        var read = Set<Range<Int>>()
+        var frames = [QSubchannel]()
+        var foundPregap = false
+        while let window = windows.first {
+            windows.removeFirst()
+            guard read.insert(window).inserted else { continue }
+            let got = try reader.readQ(window)
+            frames += got
+            if frames.filter({ $0.position?.track == track.number }).count >= Self.qSampleFrames { break }
+            if !foundPregap, let next, got.contains(where: { $0.position?.track == next.number }) {
+                foundPregap = true
+                if let pregap = try? PregapFinder.pregap(of: next, in: toc, drive: reader.drive),
+                    next.startLBA - pregap > sectors.lowerBound
+                {
+                    windows = Self.qSampleWindows(of: sectors.lowerBound..<(next.startLBA - pregap))
+                }
+            }
+        }
+        return frames
+    }
+
     /// The AccurateRip records' entries for one track.
     func known(for track: TOC.Track) -> [AccurateRipRecord.Track] {
         guard let index = reader.toc.audioTracks.firstIndex(of: track) else { return [] }
@@ -128,13 +178,8 @@ public struct TrackRipper {
         let positions = (start - margin)..<(start + length + margin)
         var read: AudioReader.Read
         var flagged: [Int]?
-        // On a drive where Q is costly, a short read of the track's own Q, before its audio.
-        var sampled = [QSubchannel]()
-        if readsQ && qEvery == 0 {
-            let count = min(Self.qSampleSectors, sectors.count)
-            let first = sectors.lowerBound + (sectors.count - count) / 2
-            sampled = try reader.readQ(first..<(first + count))
-        }
+        // On a drive where Q is costly, short reads of the track's own Q, before its audio.
+        let sampled = readsQ && qEvery == 0 ? try sampleQ(of: track, in: sectors) : []
         let firstReadQ = readsQ && qEvery > 0
         let readOffset = reader.readOffset
         let report = progress.map { progress in

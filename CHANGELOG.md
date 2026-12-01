@@ -3,7 +3,10 @@
 What changed in each version of Silverside, the app and the `silverside`
 command-line tool.
 
-## 0.9.10 (not released yet)
+## 0.9.11 (not released yet)
+
+Adds fixes and speedups for different drives, and better detection when
+new drives are added or turned on.
 
 ### Fixed
 
@@ -15,7 +18,8 @@ command-line tool.
 - Rips were very slow with a drive that reads the Q subchannel very slowly,
   such as the Plextor PX-708A, and the drive kept speeding up and slowing
   down. On such a drive, each track's first read now takes no Q, and 1 second
-  of Q from the middle of the track gives its control bits.
+  of Q from the end of the track gives its control bits and shows any index
+  point.
 - Test Drive in Settings › Drives also works with a disc that could not be
   read, and the drive report then has the drive's table of contents.
 - A drive switched on or plugged in while Silverside was in front, with no

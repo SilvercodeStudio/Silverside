@@ -6,6 +6,38 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Silverside</title>
         <item>
+            <title>0.9.11</title>
+            <pubDate>Wed, 02 Dec 2026 13:43:21 -0600</pubDate>
+            <link>https://silverside.app</link>
+            <sparkle:version>0.9.11</sparkle:version>
+            <sparkle:shortVersionString>0.9.11</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[
+Adds fixes and speedups for different drives, and better detection when
+new drives are added or turned on.
+
+### Fixed
+
+- Some drives, such as the Plextor PX-712A, could not read a disc's table of
+  contents, and the app said "invalidTrackNumbers". Silverside now asks for it
+  as macOS does, reads one that a drive gives as on the disc (in BCD), and
+  otherwise uses macOS's own copy. If none of them makes sense, the message
+  says what is wrong with it.
+- Rips were very slow with a drive that reads the Q subchannel very slowly,
+  such as the Plextor PX-708A, and the drive kept speeding up and slowing
+  down. On such a drive, each track's first read now takes no Q, and 1 second
+  of Q from the end of the track gives its control bits and shows any index
+  point.
+- Test Drive in Settings › Drives also works with a disc that could not be
+  read, and the drive report then has the drive's table of contents.
+- A drive switched on or plugged in while Silverside was in front, with no
+  disc in it, did not show until you switched to another app and back, or put
+  a disc in. It now shows at once.
+
+]]></description>
+            <enclosure url="https://github.com/SilvercodeStudio/Silverside/releases/download/0.9.11/Silverside-0.9.11.dmg" length="21127820" type="application/octet-stream" sparkle:edSignature="y7Mq5r8aA/Vc88Csdz/LrLn7vxOz+qKgYK4LPKy7ZctFp7L4so50rT741VVChtMIqAyT62H+l6mbuf1zJ5eDCQ=="/>
+        </item>
+        <item>
             <title>0.9.9</title>
             <pubDate>Thu, 19 Nov 2026 14:15:46 -0600</pubDate>
             <link>https://silverside.app</link>
@@ -181,6 +213,6 @@ First public release.
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: TL9d7pn/kUINw0M2tifRFNoEC0adKQOppBoJTNgDADptwRLhLV9CnGL0oK16IkUI9YZN/1+uPUCY0hRYIApNCA==
-length: 10366
+edSignature: mJB7OmAsPA3ytEhQQcNzudfSosRWXRZ2JsN3F1E/Lz8I5BkKmszbK7P+57kWEpHeIwtysPfnJhMXT9fNkcDQAA==
+length: 12219
 -->

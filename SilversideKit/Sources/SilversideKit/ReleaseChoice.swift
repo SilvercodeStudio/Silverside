@@ -138,21 +138,16 @@ public struct ReleaseChoiceStore: Sendable {
 
     private func save(_ releaseID: String, forDiscIDs discIDs: [String]) throws {
         guard !discIDs.isEmpty else { return }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let lock = open(url.path + ".lock", O_RDWR | O_CREAT, 0o644)
-        guard lock >= 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
-        defer { close(lock) }
-        flock(lock, LOCK_EX)
-        defer { flock(lock, LOCK_UN) }
-
-        var choices = load()
-        for discID in discIDs {
-            // One choice for each disc: a new choice replaces the old.
-            choices[discID] = [releaseID]
+        try withStoreLock(for: url) {
+            var choices = load()
+            for discID in discIDs {
+                // One choice for each disc: a new choice replaces the old.
+                choices[discID] = [releaseID]
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(choices).write(to: url, options: .atomic)
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(choices).write(to: url, options: .atomic)
     }
 
     private func load() -> [String: [String]] {

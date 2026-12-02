@@ -132,18 +132,14 @@ public struct CustomSetStore: Sendable {
     }
 
     private func change(_ body: (inout [CustomSet]) -> Void) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let lock = open(url.path + ".lock", O_RDWR | O_CREAT, 0o644)
-        guard lock >= 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
-        defer { close(lock) }
-        flock(lock, LOCK_EX)
-        defer { flock(lock, LOCK_UN) }
-        // A file that is there but does not read is not replaced by the one set being saved.
-        var all = FileManager.default.fileExists(atPath: url.path) ? try read() : []
-        body(&all)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(all).write(to: url, options: .atomic)
+        try withStoreLock(for: url) {
+            // A file that is there but does not read is not replaced by the one set being saved.
+            var all = FileManager.default.fileExists(atPath: url.path) ? try read() : []
+            body(&all)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(all).write(to: url, options: .atomic)
+        }
     }
 
     private func load() -> [CustomSet] { (try? read()) ?? [] }

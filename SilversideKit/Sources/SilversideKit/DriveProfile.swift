@@ -137,20 +137,15 @@ public struct DriveProfileStore: Sendable {
     /// that other processes saved to other profiles are kept. Keys in the file that
     /// this version of Silverside does not know (from a newer version) are kept too.
     public mutating func save(_ profile: DriveProfile) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let lock = open(url.path + ".lock", O_RDWR | O_CREAT, 0o644)
-        guard lock >= 0 else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path]) }
-        defer { close(lock) }
-        flock(lock, LOCK_EX)
-        defer { flock(lock, LOCK_UN) }
-
-        var file = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]) ?? [:]
-        let saved =
-            try JSONSerialization.jsonObject(with: JSONEncoder.profiles.encode(profile)) as? [String: Any] ?? [:]
-        file[profile.key] = JSONMerge.overlay(saved, on: file[profile.key] as? [String: Any] ?? [:])
-        let data = try JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys])
-        try data.write(to: url, options: .atomic)
-        profiles = try JSONDecoder.profiles.decode([String: DriveProfile].self, from: data)
+        profiles = try withStoreLock(for: url) {
+            var file = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]) ?? [:]
+            let saved =
+                try JSONSerialization.jsonObject(with: JSONEncoder.profiles.encode(profile)) as? [String: Any] ?? [:]
+            file[profile.key] = JSONMerge.overlay(saved, on: file[profile.key] as? [String: Any] ?? [:])
+            let data = try JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: url, options: .atomic)
+            return try JSONDecoder.profiles.decode([String: DriveProfile].self, from: data)
+        }
     }
 }
 

@@ -268,6 +268,16 @@ public struct DiscRipResult: Sendable {
     public var deletedRip = false
 }
 
+/// One track of a rip under way. `audio.samples` is the track's audio for every use: the
+/// checksums, the WAV file, and CTDB, so the file keeps what was checked (with a pool, the
+/// majority of the versions, not this drive's read).
+private struct TrackResult: Sendable {
+    var audio: TrackAudio
+    var report: RipReport.Track
+    /// The track's line in the log.
+    var summary: String
+}
+
 /// Rips a disc from start to end, as `silverside rip` and the app do: the lookups, the drive's
 /// offset, the release and the rip's folder, the hidden track, a secure rip of each track
 /// (with pooling of earlier rips), the CTDB check and repair, the reports, the artwork, and
@@ -660,42 +670,43 @@ public struct DiscRip {
                     trackAt: trackAudio.count, toc: toc, entries: entries, done: trackAudio)
             }
             // The track's rip, with the pooling and the files, on the reading thread.
-            let (audio, ripped, ripSummary, copyPadding) = try await blocking { [self, secure] in
+            let (ripped, copyPadding) = try await blocking { [self, secure] in
                 let kept = keptTrack(
                     track, toc: toc, folders: RipPool.unique([tracksFolder, folder] + options.pool), records: records,
                     padding: Self.paddedEdges(
                         of: toc, readOffset: readOffset, tracks: [track.number],
                         readableLeadOut: reader.readableLeadOut))
-                var (samples, summary, audio, report) =
+                var result =
                     try kept?.rip ?? ripTrack(track, toc: toc, ripper: ripper, secure: secure, records: records)
-                pool(
-                    track, toc: toc, records: records, samples: &samples, audio: &audio, report: &report,
-                    summary: &summary)
+                pool(track, toc: toc, records: records, into: &result)
+                let audio = result.audio
                 let index = toc.audioTracks.firstIndex(of: track)!
-                report.recordChecksums(
-                    of: samples, isFirstTrack: index == 0, isLastTrack: index == toc.audioTracks.count - 1)
-                report.recordDTS(in: samples)
-                report.graphics = graphics
-                if options.testAndCopy && report.keptFrom == nil {
+                result.report.recordChecksums(
+                    of: audio.samples, isFirstTrack: index == 0, isLastTrack: index == toc.audioTracks.count - 1)
+                result.report.recordDTS(in: audio.samples)
+                result.report.graphics = graphics
+                if options.testAndCopy && result.report.keptFrom == nil {
                     let test = try testRead(track, toc: toc, reader: reader, cacheFlushSectors: flushSectors)
-                    report.testCRC32 = CRC32.hex(test.crc)
-                    report.testReadMatches = test.independent ? report.testCRC32 == report.crc32 : nil
-                    if !test.independent { report.cacheFlushIncomplete = true }
-                    summary +=
+                    result.report.testCRC32 = CRC32.hex(test.crc)
+                    result.report.testReadMatches =
+                        test.independent ? result.report.testCRC32 == result.report.crc32 : nil
+                    if !test.independent { result.report.cacheFlushIncomplete = true }
+                    result.summary +=
                         !test.independent
                         ? ", test read not confirmed: it may have come from the cache"
-                        : report.testReadMatches == true ? ", test read matches" : ", TEST READ DIFFERS"
+                        : result.report.testReadMatches == true ? ", test read matches" : ", TEST READ DIFFERS"
                 }
                 // Keep the other versions of suspect samples, so that a later repair can use them.
                 if !audio.alternatives.isEmpty {
                     try audio.writeAlternatives(
                         to: tracksFolder.appending(path: TrackAudio.alternativesFileName(track: track.number)))
                 }
-                try WAVFile.write(samples, to: tracksFolder.appending(path: report.file))
-                return (audio, report, summary, kept?.padded)
+                try WAVFile.write(audio.samples, to: tracksFolder.appending(path: result.report.file))
+                return (result, kept?.padded)
             }
-            var summary = ripSummary
-            var report = ripped
+            let audio = ripped.audio
+            var summary = ripped.summary
+            var report = ripped.report
             let took = ContinuousClock.now - start
             report.seconds = Int(took.components.seconds)
             // A kept track was not read, so it has no read speed.
@@ -1220,10 +1231,7 @@ public struct DiscRip {
     /// whose drive read less of the edges than this one does.
     private func keptTrack(
         _ track: TOC.Track, toc: TOC, folders: [URL], records: [AccurateRipRecord], padding: [RipReport.PaddedEdge]
-    ) -> (
-        rip: (samples: [UInt32], summary: String, audio: TrackAudio, report: RipReport.Track),
-        padded: [RipReport.PaddedEdge]
-    )? {
+    ) -> (rip: TrackResult, padded: [RipReport.PaddedEdge])? {
         guard options.keepsAccurateTracks,
             let copy = RipPool.accurateCopy(of: track, toc: toc, in: folders, records: records, padding: padding)
         else { return nil }
@@ -1251,13 +1259,15 @@ public struct DiscRip {
         let summary =
             "accurate (v1 \(copy.confidence[0]), v2 \(copy.confidence[1]) submissions) in the earlier rip in "
             + "\"\(source)\", which is kept: the track was not read again"
-        return ((copy.samples, summary, TrackAudio(samples: copy.samples), report), copy.paddedEdges)
+        return (
+            TrackResult(audio: TrackAudio(samples: copy.samples), report: report, summary: summary), copy.paddedEdges
+        )
     }
 
     /// Rips one track, once (single pass) or securely, and fills in its report.
     private func ripTrack(
         _ track: TOC.Track, toc: TOC, ripper: TrackRipper, secure: SecureRipper, records: [AccurateRipRecord]
-    ) throws -> (samples: [UInt32], summary: String, audio: TrackAudio, report: RipReport.Track) {
+    ) throws -> TrackResult {
         var report = RipReport.Track(
             number: track.number, file: String(format: "Track %02d.wav", track.number), startLBA: track.startLBA,
             sectors: toc.sectorRange(of: track).count, preEmphasis: track.hasPreEmphasis, accurateRip: .notInDatabase)
@@ -1289,7 +1299,7 @@ public struct DiscRip {
             case .notAccurate: report.accurateRip = rip.matchingOffsets.isEmpty ? .notAccurate : .otherPressings
             case .notChecked: report.accurateRip = unmatched
             }
-            return (rip.samples, rip.summary, TrackAudio(samples: rip.samples), report)
+            return TrackResult(audio: TrackAudio(samples: rip.samples), report: report, summary: rip.summary)
         }
         let rip = try secure.rip(track)
         report.matchingOffsets = rip.matchingOffsets
@@ -1318,7 +1328,8 @@ public struct DiscRip {
         // A track free of errors needs no suspects: they could only let a repair change it.
         let errorFree =
             report.accurateRip == .accurate || report.accurateRip == .otherPressings || (report.ctdbConfidence ?? 0) > 0
-        return (rip.samples, rip.summary, errorFree ? TrackAudio(samples: rip.samples) : TrackAudio(rip), report)
+        return TrackResult(
+            audio: errorFree ? TrackAudio(samples: rip.samples) : TrackAudio(rip), report: report, summary: rip.summary)
     }
 
     /// Test and copy: one more read of the whole track, after a cache flush so that it comes
@@ -1343,13 +1354,11 @@ public struct DiscRip {
     }
 
     /// Earlier rips (the `pool` option), for a track that no database verified: an accurate
-    /// version replaces this read; otherwise every version joins the repair.
-    private func pool(
-        _ track: TOC.Track, toc: TOC, records: [AccurateRipRecord], samples: inout [UInt32], audio: inout TrackAudio,
-        report: inout RipReport.Track, summary: inout String
-    ) {
-        guard !options.pool.isEmpty, report.accurateRip != .accurate, report.accurateRip != .otherPressings,
-            (report.ctdbConfidence ?? 0) == 0
+    /// version replaces this read; otherwise every version joins the repair, and their majority
+    /// is the track's audio.
+    private func pool(_ track: TOC.Track, toc: TOC, records: [AccurateRipRecord], into result: inout TrackResult) {
+        guard !options.pool.isEmpty, result.report.accurateRip != .accurate,
+            result.report.accurateRip != .otherPressings, (result.report.ctdbConfidence ?? 0) == 0
         else { return }
         let pooled = RipPool.versions(of: track, toc: toc, in: options.pool, records: records)
         for file in pooled.skipped { events(.poolFileSkipped(file)) }
@@ -1357,43 +1366,42 @@ public struct DiscRip {
             if case .accurate(let v1, let v2) = RipPool.verification(
                 of: version, track: track, toc: toc, records: records)
             {
-                samples = version
-                audio = TrackAudio(samples: version)
-                report.accurateRip = .accurate
-                report.accurateRipConfidence = [v1, v2]
-                summary += "; an earlier rip is accurate (v1 \(v1), v2 \(v2) submissions) and is used"
+                result.audio = TrackAudio(samples: version)
+                result.report.accurateRip = .accurate
+                result.report.accurateRipConfidence = [v1, v2]
+                result.summary += "; an earlier rip is accurate (v1 \(v1), v2 \(v2) submissions) and is used"
                 return
             }
         }
         guard !pooled.versions.isEmpty else { return }
-        let own = audio
+        let own = result.audio
         // This read joins the earlier ones only if none lost its place against the others: on
         // a tie, this read stands, and the earlier rips that disagree are left out.
-        let all = [samples] + pooled.versions
+        let all = [own.samples] + pooled.versions
         let kept = RipPool.consistent(all)
-        audio = TrackAudio(versions: kept.map { all[$0] })
-        if kept.contains(0) { audio.add(own.alternatives) }
+        result.audio = TrackAudio(versions: kept.map { all[$0] })
+        if kept.contains(0) { result.audio.add(own.alternatives) }
         // An earlier version's suspects go with it: `all` has this read first.
         for suspects in pooled.alternatives where suspects.version.map({ kept.contains($0 + 1) }) ?? true {
-            audio.add(suspects.values)
+            result.audio.add(suspects.values)
         }
-        summary +=
+        result.summary +=
             !kept.contains(0)
             ? "; this read lost its place against \(kept.count) earlier versions, which are used"
             : kept.count < all.count
                 ? "; pooled with \(kept.count - 1) earlier versions (\(all.count - kept.count) lost their place)"
                 : "; pooled with \(pooled.versions.count) earlier versions"
-        // The majority of the versions is what CTDB checks, so it is what the WAV file keeps:
-        // a repair that changes nothing writes nothing.
-        guard audio.samples != samples else { return }
-        samples = audio.samples
+        // A majority that differs from this read has not been checked yet.
+        let majority = result.audio.samples
+        guard majority != own.samples else { return }
         if case .accurate(let v1, let v2) = RipPool.verification(
-            of: samples, track: track, toc: toc, records: records)
+            of: majority, track: track, toc: toc, records: records)
         {
-            report.accurateRip = .accurate
-            report.accurateRipConfidence = [v1, v2]
-            audio = TrackAudio(samples: samples)
-            summary += "; the majority of the versions is accurate (v1 \(v1), v2 \(v2) submissions)"
+            result.report.accurateRip = .accurate
+            result.report.accurateRipConfidence = [v1, v2]
+            // Accurate audio needs no suspects: they could only let a repair change it.
+            result.audio = TrackAudio(samples: majority)
+            result.summary += "; the majority of the versions is accurate (v1 \(v1), v2 \(v2) submissions)"
         }
     }
 

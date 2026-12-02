@@ -108,6 +108,41 @@ struct EnhancedCDReviewTests {
         #expect(FileManager.default.fileExists(atPath: sentinel.path))
     }
 
+    /// Each file that `plannedFiles` lists (a track's file, a data track's image and the folder
+    /// of its files, a track's graphics, a video) stops the encoding when it exists, and with
+    /// nothing in the way the encoding writes them all: a caller asks about the files that the
+    /// encoder checks and writes.
+    @Test func everyPlannedFileStopsTheEncodingAndIsWritten() throws {
+        let (rip, library) = try dataRip()
+        let folder = rip.folder
+        defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
+        try Data(CDGraphicsVideoTests.pack(1, [1, 0])).write(to: folder.appending(path: "Track 01.cdg"))
+        try RipReport.update(reportAt: folder.appending(path: "disc.json")) {
+            $0.tracks[0].graphics = .init(file: "Track 01.cdg")
+        }
+        var video = CDGraphicsVideo()
+        video.scale = 1
+        _ = try video.write(try RippedDisc(folder: folder))
+
+        let disc = try RippedDisc(folder: folder)
+        let encoder = DiscEncoder(format: .flac)
+        let planned = try encoder.plannedFiles(disc, into: library)
+        #expect(Set(planned.map(\.pathExtension)) == ["flac", "iso", "", "cdg", "m4v"])
+        let manager = FileManager.default
+        for file in planned {
+            if file.hasDirectoryPath {
+                try manager.createDirectory(at: file, withIntermediateDirectories: true)
+            } else {
+                try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("in the way".utf8).write(to: file)
+            }
+            #expect(throws: EncodingError.exists(file)) { try encoder.encodeWithRecord(disc, into: library) }
+            try manager.removeItem(at: file)
+        }
+        try encoder.encode(disc, into: library)
+        #expect(planned.filter { !manager.fileExists(atPath: $0.path) } == [])
+    }
+
     /// A later rip that takes the folder makes the earlier rip missing, not there twice.
     @Test func replacedReportIsNotTheRipThere() throws {
         let (folder, _) = try PreEmphasisTests().makeRip(emphasized: [])

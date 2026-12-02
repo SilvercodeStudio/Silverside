@@ -406,23 +406,13 @@ public struct DiscEncoder: Sendable {
         images = settings.writeImages ? settings.imagesURL : nil
     }
 
-    /// The files that `encode` would write, one for each track, in order. It throws as `encode`
-    /// does for a disc that cannot be encoded, but not for files that exist, so a caller can
-    /// ask before it replaces them (see `overwrites`).
+    /// The files that `encode` would write: one for each track, in order, then what goes into
+    /// the album folder beside them (`Sidecars.destinations`). It throws as `encode` does for a
+    /// disc that cannot be encoded, but not for files that exist, so a caller can ask before it
+    /// replaces them (see `overwrites`).
     public func plannedFiles(_ disc: RippedDisc, into library: URL) throws -> [URL] {
-        let (release, medium, jobs, leftOut) = try plan(disc, into: library)
-        let discPart = release.media.count > 1 ? " (Disc \(medium.position))" : ""
-        let data = jobs.first.map { dataTrackCopies(of: disc, into: $0.folder, discPart: discPart) } ?? []
-        let graphics = try graphicsCopies(of: disc, files: (jobs + leftOut).map { ($0.ripped.number, $0.file) })
-        let videos = jobs.first.map { videoCopies(of: disc, release: release, into: $0.folder) } ?? []
-        // A data track's image, and the folder its files go into; a track's CD+G graphics; the
-        // videos made beside the rip.
-        return jobs.map(\.file)
-            + data.filter { !Self.sameFile($0.source, $0.target) }.flatMap {
-                [$0.target, Self.filesFolder(of: $0.target)]
-            }
-            + graphics.filter { !Self.sameFile($0.source, $0.target) }.map(\.target)
-            + videos.map(\.target)
+        let planned = try plan(disc, into: library)
+        return try planned.jobs.map(\.file) + sidecars(of: disc, in: planned).destinations
     }
 
     /// The tracks' CD+G graphics to copy into the album folder, each beside its track's file
@@ -728,11 +718,57 @@ public struct DiscEncoder: Sendable {
         }
     }
 
+    /// A disc's encoding as planned, before any file is written: every track's names, and the
+    /// tracks of digital silence left out (`leavesOutSilentTracks`), with their names for the
+    /// disc image's CUE sheet.
+    private struct Plan {
+        var release: MusicBrainzRelease
+        var medium: MusicBrainzRelease.Medium
+        var jobs: [Job]
+        var leftOut: [Job]
+
+        /// The album folder; nil when no track is encoded.
+        var albumFolder: URL? { jobs.first?.folder }
+        /// " (Disc 2)" for a disc of a release with several, as the album folder's names have it.
+        var discPart: String { release.media.count > 1 ? " (Disc \(medium.position))" : "" }
+    }
+
+    /// What an encoding puts in the album folder beside the tracks' files: the data tracks'
+    /// images, the tracks' CD+G graphics, and the videos made beside the rip. `plannedFiles`
+    /// lists them and `encodeWithRecord` places them, both from `sidecars(of:in:)`, so the
+    /// files a caller asked about are the files written.
+    private struct Sidecars {
+        var dataTracks: [(track: RipReport.DataTrack, source: URL, target: URL, base: String)]
+        var graphics: [(track: Int, source: URL, target: URL)]
+        var videos: [(picture: CDGraphicsVideo.Picture, source: URL, target: URL)]
+
+        /// What placing them writes or replaces: a data track's image, and the folder of its
+        /// files, which is replaced as a whole; a track's graphics; a video. A file that is its
+        /// own source (an album encoded again in its folder) is not among them.
+        var destinations: [URL] {
+            dataTracks.filter { !DiscEncoder.sameFile($0.source, $0.target) }.flatMap {
+                [$0.target, DiscEncoder.filesFolder(of: $0.target)]
+            }
+                + graphics.filter { !DiscEncoder.sameFile($0.source, $0.target) }.map(\.target)
+                + videos.map(\.target)
+        }
+    }
+
+    /// The sidecars of a planned encoding. Throws if two tracks' graphics would have one name
+    /// (`graphicsCopies`).
+    private func sidecars(of disc: RippedDisc, in plan: Plan) throws -> Sidecars {
+        Sidecars(
+            dataTracks: plan.albumFolder.map { dataTrackCopies(of: disc, into: $0, discPart: plan.discPart) } ?? [],
+            // A track of silence left out of the album keeps its graphics, by the name its file
+            // would have: a CD+G track can draw over silence.
+            graphics: try graphicsCopies(
+                of: disc, files: (plan.jobs + plan.leftOut).map { ($0.ripped.number, $0.file) }),
+            videos: plan.albumFolder.map { videoCopies(of: disc, release: plan.release, into: $0) } ?? [])
+    }
+
     /// Every track's names, before any file is written, and the tracks of digital silence left
-    /// out (`leavesOutSilentTracks`), with their names for the disc image's CUE sheet.
-    private func plan(_ disc: RippedDisc, into library: URL) throws -> (
-        release: MusicBrainzRelease, medium: MusicBrainzRelease.Medium, jobs: [Job], leftOut: [Job]
-    ) {
+    /// out (`leavesOutSilentTracks`).
+    private func plan(_ disc: RippedDisc, into library: URL) throws -> Plan {
         guard var release = disc.release else { throw EncodingError.noRelease(disc.folder) }
         release.title += (titleSuffix ?? "") + (albumSuffix ?? "")
         guard let medium = release.medium(for: disc.toc) else { throw EncodingError.unknownMedium(disc.folder) }
@@ -788,20 +824,19 @@ public struct DiscEncoder: Sendable {
             jobs[position].previousDeEmphasizes = jobs[position - 1].deEmphasizes
             jobs[position - 1].next = jobs[position].ripped
         }
-        return (release, medium, jobs, leftOut)
+        return Plan(release: release, medium: medium, jobs: jobs, leftOut: leftOut)
     }
 
     /// The album folder that the disc's files would go into.
     func plannedAlbumFolder(_ disc: RippedDisc, into library: URL) throws -> URL? {
-        try plan(disc, into: library).jobs.first?.folder
+        try plan(disc, into: library).albumFolder
     }
 
     /// The album folder that the disc's files would go into, if it holds a rip of another
     /// release: `encodeWithRecord` refuses it unless `sharesAlbumFolder` is set.
     public func sharedAlbumFolder(_ disc: RippedDisc, into library: URL) throws -> SharedAlbumFolder? {
         let planned = try plan(disc, into: library)
-        guard let folder = planned.jobs.first?.folder,
-            let other = Self.otherRelease(in: folder, than: planned.release.id)
+        guard let folder = planned.albumFolder, let other = Self.otherRelease(in: folder, than: planned.release.id)
         else { return nil }
         return SharedAlbumFolder(folder: folder, other: other, suggestedAlbum: try suggestedAlbum(disc, into: library))
     }
@@ -833,7 +868,7 @@ public struct DiscEncoder: Sendable {
             var renamed = disc
             renamed.release?.title = name
             let planned = try plan(renamed, into: library)
-            guard let folder = planned.jobs.first?.folder else { return name }
+            guard let folder = planned.albumFolder else { return name }
             if Self.otherRelease(in: folder, than: planned.release.id) == nil { return name }
         }
         return names[0]
@@ -918,28 +953,15 @@ public struct DiscEncoder: Sendable {
                 jobs[index].previousDeEmphasizes = jobs[index - 1].deEmphasizes
             }
         }
-        let discPart = release.media.count > 1 ? " (Disc \(medium.position))" : ""
-        let dataTrackCopies = jobs.first.map { dataTrackCopies(of: disc, into: $0.folder, discPart: discPart) } ?? []
+        let discPart = planned.discPart
         // A file that exists stops the encoding before any file is written, so a half-done
-        // album can be finished later. So does a data track's image, which is not the source.
+        // album can be finished later. So does a sidecar that is not its own source.
         if !overwrites, let job = jobs.first(where: { FileManager.default.fileExists(atPath: $0.file.path) }) {
             throw EncodingError.exists(job.file)
         }
-        // A data track's image, or the folder of its files, which would be replaced as a whole;
-        // a track's CD+G graphics.
-        // A track of silence left out of the album keeps its graphics, by the name its file
-        // would have: a CD+G track can draw over silence.
-        let graphicsCopies = try graphicsCopies(
-            of: disc, files: (jobs + planned.leftOut).map { ($0.ripped.number, $0.file) })
-        // And the videos made beside the rip, which go into the album folder.
-        let videoCopies = jobs.first.map { videoCopies(of: disc, release: release, into: $0.folder) } ?? []
+        let sidecars = try sidecars(of: disc, in: planned)
         if !overwrites,
-            let existing =
-                (dataTrackCopies.filter({ !Self.sameFile($0.source, $0.target) })
-                .flatMap({ [$0.target, Self.filesFolder(of: $0.target)] })
-                + graphicsCopies.filter({ !Self.sameFile($0.source, $0.target) }).map(\.target)
-                + videoCopies.map(\.target))
-                .first(where: { FileManager.default.fileExists(atPath: $0.path) })
+            let existing = sidecars.destinations.first(where: { FileManager.default.fileExists(atPath: $0.path) })
         {
             throw EncodingError.exists(existing)
         }
@@ -1205,16 +1227,16 @@ public struct DiscEncoder: Sendable {
         // The data tracks' ISO images (an Enhanced CD's extras) go into the album folder, beside
         // the audio, with the files of their ISO 9660 file systems in a folder of the same name:
         // the image alone does not open, as its file system counts from the disc's start.
-        let dataTrackFiles = albumFolder != nil ? try placeDataTracks(dataTrackCopies) : []
+        let dataTrackFiles = albumFolder != nil ? try placeDataTracks(sidecars.dataTracks) : []
         // Each track's CD+G graphics, beside its file. Only the tracks encoded get theirs.
         let graphicsFiles =
             albumFolder != nil
             ? try placeGraphics(
-                graphicsCopies.filter { copy in
+                sidecars.graphics.filter { copy in
                     encodedFiles.contains { $0.track == copy.track } || silentTracksLeftOut.contains(copy.track)
                 },
                 fromAlbum: disc.isAlbum) : []
-        let ripVideos = albumFolder != nil && !graphicsFiles.isEmpty ? try placeRipVideos(videoCopies) : []
+        let ripVideos = albumFolder != nil && !graphicsFiles.isEmpty ? try placeRipVideos(sidecars.videos) : []
         let encoding = albumFolder.map {
             // Whole seconds, as the report's JSON keeps dates, so the record returned equals the one saved.
             RipReport.Encoding(

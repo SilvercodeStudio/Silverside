@@ -184,14 +184,24 @@ final class RipRun {
     private(set) var musicResult: String?
     /// True if the encoded files go into Music.
     private(set) var addsToMusic = false
-    private(set) var overwriteQuestion: OverwriteQuestion?
-    private(set) var albumNameQuestion: AlbumNameQuestion?
-    private(set) var hdcdQuestion: HDCDQuestion?
-    private(set) var preEmphasisQuestion: PreEmphasisQuestion?
-    private(set) var silentTracksQuestion: SilentTracksQuestion?
-    private(set) var dtsQuestion: DTSQuestion?
-    private(set) var dataTrackQuestion: DataTrackQuestion?
-    private(set) var videoQuestion: VideoQuestion?
+    /// The questions that the rip waits for, each with the answer that Stop gives it: the one
+    /// that changes nothing.
+    private var pendingOverwrite = PendingQuestion<OverwriteQuestion, Bool>(unanswered: false)
+    private var pendingAlbumName = PendingQuestion<AlbumNameQuestion, String?>(unanswered: nil)
+    private var pendingHDCD = PendingQuestion<HDCDQuestion, Bool>(unanswered: false)
+    private var pendingPreEmphasis = PendingQuestion<PreEmphasisQuestion, Bool>(unanswered: false)
+    private var pendingSilentTracks = PendingQuestion<SilentTracksQuestion, Bool>(unanswered: false)
+    private var pendingDTS = PendingQuestion<DTSQuestion, DTSChoice>(unanswered: .keep)
+    private var pendingDataTracks = PendingQuestion<DataTrackQuestion, Bool>(unanswered: false)
+    private var pendingVideo = PendingQuestion<VideoQuestion, CDGraphicsVideo.Request?>(unanswered: nil)
+    var overwriteQuestion: OverwriteQuestion? { pendingOverwrite.question }
+    var albumNameQuestion: AlbumNameQuestion? { pendingAlbumName.question }
+    var hdcdQuestion: HDCDQuestion? { pendingHDCD.question }
+    var preEmphasisQuestion: PreEmphasisQuestion? { pendingPreEmphasis.question }
+    var silentTracksQuestion: SilentTracksQuestion? { pendingSilentTracks.question }
+    var dtsQuestion: DTSQuestion? { pendingDTS.question }
+    var dataTrackQuestion: DataTrackQuestion? { pendingDataTracks.question }
+    var videoQuestion: VideoQuestion? { pendingVideo.question }
     /// How much of the video of the CD+G graphics is written, while it is; then the video.
     private(set) var videoProgress: Double?
     private(set) var videoFiles: [URL] = []
@@ -211,14 +221,8 @@ final class RipRun {
     @ObservationIgnored private var passStart: (date: Date, sectors: Int)?
     @ObservationIgnored private var tracksToRip: [Int] = []
     @ObservationIgnored private var sectorsBefore: [Int: Int] = [:]
-    @ObservationIgnored private var overwriteAnswer: CheckedContinuation<Bool, Never>?
-    @ObservationIgnored private var albumNameAnswer: CheckedContinuation<String?, Never>?
-    @ObservationIgnored private var hdcdAnswer: CheckedContinuation<Bool, Never>?
-    @ObservationIgnored private var preEmphasisAnswer: CheckedContinuation<Bool, Never>?
-    @ObservationIgnored private var silentTracksAnswer: CheckedContinuation<Bool, Never>?
-    @ObservationIgnored private var dtsAnswer: CheckedContinuation<DTSChoice, Never>?
-    @ObservationIgnored private var dataTrackAnswer: CheckedContinuation<Bool, Never>?
-    @ObservationIgnored private var videoAnswer: CheckedContinuation<CDGraphicsVideo.Request?, Never>?
+    /// True once Stop is asked for: a question that comes after it is not shown.
+    @ObservationIgnored private var isStopping = false
     /// Hears the question about files in the library, so the app can show the drive and ask for attention.
     @ObservationIgnored var onQuestion: (@MainActor () -> Void)?
     /// Hears the album's new name, when its folder held another release, so the drive shows it.
@@ -314,65 +318,19 @@ final class RipRun {
                 rip.events = { event in
                     DispatchQueue.main.async { MainActor.assumeIsolated { run.handle(event) } }
                 }
-                rip.confirmOverwrite = { existing in
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated { run.ask(existing, answer: continuation) }
-                        }
-                    }
-                }
+                rip.confirmOverwrite = { existing in await RipRun.answer { run.ask(existing, answer: $0) } }
                 rip.chooseHDCD = { report, format in
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated { run.askHDCD(report, format: format, answer: continuation) }
-                        }
-                    }
+                    await RipRun.answer { run.askHDCD(report, format: format, answer: $0) }
                 }
-                rip.chooseDataTracks = { tracks in
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated { run.askDataTracks(tracks, answer: continuation) }
-                        }
-                    }
-                }
-                rip.chooseVideo = { extended in
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated { run.askVideo(extended: extended, answer: continuation) }
-                        }
-                    }
-                }
+                rip.chooseDataTracks = { tracks in await RipRun.answer { run.askDataTracks(tracks, answer: $0) } }
+                rip.chooseVideo = { extended in await RipRun.answer { run.askVideo(extended: extended, answer: $0) } }
                 rip.chooseDTS = { report, format, canDecode in
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                run.askDTS(report, format: format, canDecode: canDecode, answer: continuation)
-                            }
-                        }
-                    }
+                    await RipRun.answer { run.askDTS(report, format: format, canDecode: canDecode, answer: $0) }
                 }
-                rip.chooseAlbumName = { shared in
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated { run.askAlbumName(shared, answer: continuation) }
-                        }
-                    }
-                }
-                rip.chooseSilentTracks = { report in
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated { run.askSilentTracks(report, answer: continuation) }
-                        }
-                    }
-                }
+                rip.chooseAlbumName = { shared in await RipRun.answer { run.askAlbumName(shared, answer: $0) } }
+                rip.chooseSilentTracks = { report in await RipRun.answer { run.askSilentTracks(report, answer: $0) } }
                 rip.choosePreEmphasis = { report, format in
-                    await withCheckedContinuation { continuation in
-                        DispatchQueue.main.async {
-                            MainActor.assumeIsolated {
-                                run.askPreEmphasis(report, format: format, answer: continuation)
-                            }
-                        }
-                    }
+                    await RipRun.answer { run.askPreEmphasis(report, format: format, answer: $0) }
                 }
                 let result = try await rip.run()
                 DispatchQueue.main.async {
@@ -442,162 +400,152 @@ final class RipRun {
     func stop() {
         guard isRunning else { return }
         add("Stopping after the read under way…")
+        isStopping = true
         task?.cancel()
-        // A rip that waits for the question stops when it hears the answer.
-        if overwriteQuestion != nil { answer(replaces: false) }
-        if albumNameQuestion != nil { answerAlbumName(nil) }
-        if hdcdQuestion != nil { answerHDCD(decodes: false) }
-        if preEmphasisQuestion != nil { answerPreEmphasis(deEmphasizes: false) }
-        if silentTracksQuestion != nil { answerSilentTracks(leavesOut: false) }
-        if dtsQuestion != nil { answerDTS(.keep) }
-        if dataTrackQuestion != nil { answerDataTracks(saves: false) }
-        if videoQuestion != nil { answerVideo(nil) }
+        // A rip that waits for a question stops when it hears the answer.
+        answerForStop()
+    }
+
+    /// Gives each question that waits the answer that changes nothing.
+    private func answerForStop() {
+        answer(replaces: pendingOverwrite.unanswered)
+        answerAlbumName(pendingAlbumName.unanswered)
+        answerHDCD(decodes: pendingHDCD.unanswered)
+        answerPreEmphasis(deEmphasizes: pendingPreEmphasis.unanswered)
+        answerSilentTracks(leavesOut: pendingSilentTracks.unanswered)
+        answerDTS(pendingDTS.unanswered)
+        answerDataTracks(saves: pendingDataTracks.unanswered)
+        answerVideo(pendingVideo.unanswered)
+    }
+
+    /// Asks a question on the main queue, in order with the rip's events, and waits for its
+    /// answer: `ask` puts the question with the continuation it is given.
+    nonisolated private static func answer<Answer: Sendable>(
+        to ask: @escaping @MainActor @Sendable (CheckedContinuation<Answer, Never>) -> Void
+    ) async -> Answer {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { MainActor.assumeIsolated { ask(continuation) } }
+        }
+    }
+
+    /// After a question is put: the log says what the rip waits for, and the app shows the
+    /// drive. A question that comes after Stop (the rip asked before it heard) is not shown,
+    /// and gets Stop's answer.
+    private func asked(_ line: String) {
+        guard !isStopping else { return answerForStop() }
+        add(line)
+        onQuestion?()
     }
 
     private func askDataTracks(_ tracks: [TOC.Track], answer: CheckedContinuation<Bool, Never>) {
-        dataTrackAnswer = answer
         let toc = disc.toc
-        dataTrackQuestion = DataTrackQuestion(
+        let question = DataTrackQuestion(
             album: disc.title, tracks: tracks.map(\.number),
             bytes: tracks.reduce(0) { $0 + toc.sectorRange(of: $1).count * 2048 }, isEnhanced: toc.isEnhanced)
-        add("A data track. Waiting for an answer: save it, or rip the audio only…")
-        onQuestion?()
+        pendingDataTracks.ask(question, answer)
+        asked("A data track. Waiting for an answer: save it, or rip the audio only…")
     }
 
     private func askVideo(extended: Bool, answer: CheckedContinuation<CDGraphicsVideo.Request?, Never>) {
-        videoAnswer = answer
-        videoQuestion = VideoQuestion(album: disc.title, extended: extended)
-        add("CD+G graphics. Waiting for an answer: a video of them, or none…")
-        onQuestion?()
+        pendingVideo.ask(VideoQuestion(album: disc.title, extended: extended), answer)
+        asked("CD+G graphics. Waiting for an answer: a video of them, or none…")
     }
 
     /// Answers the video question: the video's audio and pictures, or nil for no video.
     func answerVideo(_ request: CDGraphicsVideo.Request?) {
-        guard let videoAnswer else { return }
-        self.videoAnswer = nil
-        videoQuestion = nil
+        guard pendingVideo.answer(request) else { return }
         add(
             request.map { "Making a video of the CD+G graphics after the rip, with \($0.audio.name) audio." }
                 ?? "No video.")
-        videoAnswer.resume(returning: request)
     }
 
     /// Answers the data track question: true saves the data tracks.
     func answerDataTracks(saves: Bool) {
-        guard let dataTrackAnswer else { return }
-        self.dataTrackAnswer = nil
-        dataTrackQuestion = nil
+        guard pendingDataTracks.answer(saves) else { return }
         savesDataTracks = saves
         add(saves ? "Saving the data track after the audio." : "Ripping the audio only.")
-        dataTrackAnswer.resume(returning: saves)
     }
 
     private func askHDCD(_ report: RipReport, format: AudioFormat, answer: CheckedContinuation<Bool, Never>) {
-        hdcdAnswer = answer
-        hdcdQuestion = HDCDQuestion(album: disc.title, features: HDCDStatus.features(of: report.tracks), format: format)
-        add("HDCD codes that change the audio. Waiting for an answer: decode them, or keep the audio as pressed…")
-        onQuestion?()
+        pendingHDCD.ask(
+            HDCDQuestion(album: disc.title, features: HDCDStatus.features(of: report.tracks), format: format), answer)
+        asked("HDCD codes that change the audio. Waiting for an answer: decode them, or keep the audio as pressed…")
     }
 
     /// Answers the HDCD question: true decodes the codes.
     func answerHDCD(decodes: Bool) {
-        guard let hdcdAnswer else { return }
-        self.hdcdAnswer = nil
-        hdcdQuestion = nil
+        guard pendingHDCD.answer(decodes) else { return }
         add(
             decodes
                 ? "Decoding the HDCD codes." : "Keeping the audio as pressed, with its HDCD codes.")
-        hdcdAnswer.resume(returning: decodes)
     }
 
     private func askDTS(
         _ report: RipReport, format: AudioFormat, canDecode: Bool, answer: CheckedContinuation<DTSChoice, Never>
     ) {
-        dtsAnswer = answer
-        dtsQuestion = DTSQuestion(album: disc.title, text: report.dtsText, format: format, canDecode: canDecode)
-        add("A DTS stream. Waiting for an answer: decode it, or keep the stream…")
-        onQuestion?()
+        pendingDTS.ask(
+            DTSQuestion(album: disc.title, text: report.dtsText, format: format, canDecode: canDecode), answer)
+        asked("A DTS stream. Waiting for an answer: decode it, or keep the stream…")
     }
 
     /// Answers the DTS question.
     func answerDTS(_ choice: DTSChoice) {
-        guard let dtsAnswer else { return }
-        self.dtsAnswer = nil
-        dtsQuestion = nil
+        guard pendingDTS.answer(choice) else { return }
         switch choice {
         case .decode: add("Decoding the DTS stream into a copy beside the album.")
         case .decodeOnly: add("Decoding the DTS stream into the album.")
         case .keep, .ask: add("Keeping the DTS stream as the disc has it.")
         }
-        dtsAnswer.resume(returning: choice)
     }
 
     private func askSilentTracks(_ report: RipReport, answer: CheckedContinuation<Bool, Never>) {
-        silentTracksAnswer = answer
-        silentTracksQuestion = SilentTracksQuestion(album: disc.title, text: report.silentTracksText ?? "")
-        add("Tracks of digital silence. Waiting for an answer: leave them out of the album, or keep them…")
-        onQuestion?()
+        pendingSilentTracks.ask(
+            SilentTracksQuestion(album: disc.title, text: report.silentTracksText ?? ""), answer)
+        asked("Tracks of digital silence. Waiting for an answer: leave them out of the album, or keep them…")
     }
 
     /// Answers the silent tracks question: true leaves them out of the album.
     func answerSilentTracks(leavesOut: Bool) {
-        guard let silentTracksAnswer else { return }
-        self.silentTracksAnswer = nil
-        silentTracksQuestion = nil
+        guard pendingSilentTracks.answer(leavesOut) else { return }
         add(leavesOut ? "Leaving the silent tracks out of the album." : "Keeping the silent tracks.")
-        silentTracksAnswer.resume(returning: leavesOut)
     }
 
     private func askPreEmphasis(_ report: RipReport, format: AudioFormat, answer: CheckedContinuation<Bool, Never>) {
-        preEmphasisAnswer = answer
-        preEmphasisQuestion = PreEmphasisQuestion(
+        let question = PreEmphasisQuestion(
             album: disc.title, tracks: report.preEmphasisTracks ?? "",
             everyTrack: report.tracks.allSatisfy(\.preEmphasis), format: format)
-        add("Tracks with pre-emphasis. Waiting for an answer: de-emphasize them, or keep the audio as pressed…")
-        onQuestion?()
+        pendingPreEmphasis.ask(question, answer)
+        asked("Tracks with pre-emphasis. Waiting for an answer: de-emphasize them, or keep the audio as pressed…")
     }
 
     /// Answers the pre-emphasis question: true takes the pre-emphasis out.
     func answerPreEmphasis(deEmphasizes: Bool) {
-        guard let preEmphasisAnswer else { return }
-        self.preEmphasisAnswer = nil
-        preEmphasisQuestion = nil
+        guard pendingPreEmphasis.answer(deEmphasizes) else { return }
         add(deEmphasizes ? "De-emphasizing the tracks with pre-emphasis." : "Keeping the audio as pressed.")
-        preEmphasisAnswer.resume(returning: deEmphasizes)
     }
 
     private func askAlbumName(_ shared: SharedAlbumFolder, answer: CheckedContinuation<String?, Never>) {
-        albumNameAnswer = answer
-        albumNameQuestion = AlbumNameQuestion(shared: shared, album: disc.title)
-        add(
+        pendingAlbumName.ask(AlbumNameQuestion(shared: shared, album: disc.title), answer)
+        asked(
             "The album's folder holds another release (\(SharedAlbumFolder.edition(of: shared.other))). "
                 + "Waiting for an answer…")
-        onQuestion?()
     }
 
     /// Answers the album name question: a name of the album's own, or nil for the same folder.
     func answerAlbumName(_ name: String?) {
-        guard let albumNameAnswer else { return }
-        self.albumNameAnswer = nil
-        albumNameQuestion = nil
+        guard pendingAlbumName.answer(name) else { return }
         if name == nil { add("Putting the disc in the same folder as the other release.") }
-        albumNameAnswer.resume(returning: name)
     }
 
     private func ask(_ existing: [URL], answer: CheckedContinuation<Bool, Never>) {
-        overwriteAnswer = answer
-        overwriteQuestion = OverwriteQuestion(existing: existing, album: disc.title)
-        add("The library already has \(Format.count(existing.count, "file")) of this disc. Waiting for an answer…")
-        onQuestion?()
+        pendingOverwrite.ask(OverwriteQuestion(existing: existing, album: disc.title), answer)
+        asked("The library already has \(Format.count(existing.count, "file")) of this disc. Waiting for an answer…")
     }
 
     /// Answers the question about files in the library: true replaces them, false keeps them and the rip.
     func answer(replaces: Bool) {
-        guard let overwriteAnswer else { return }
-        self.overwriteAnswer = nil
-        overwriteQuestion = nil
+        guard pendingOverwrite.answer(replaces) else { return }
         add(replaces ? "Replacing the files in the library." : "Keeping the files in the library.")
-        overwriteAnswer.resume(returning: replaces)
     }
 
     private func end(_ phase: Phase) {

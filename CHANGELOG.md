@@ -3,6 +3,8 @@
 What changed in each version of Silverside, the app and the `silverside`
 command-line tool.
 
+## 0.9.12 (not released yet)
+
 ## 0.9.11 (2026-12-02)
 
 Adds fixes and speedups for different drives, and better detection when

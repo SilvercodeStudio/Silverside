@@ -184,12 +184,8 @@ extension MusicBrainzRelease {
 
     /// Sets "release" in a folder's disc.json, and keeps every other key.
     public func save(inDiscJSONOf folder: URL) throws {
-        let url = folder.appending(path: "disc.json")
-        var object = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]) ?? [:]
-        object["release"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(self))
-        let data = try JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        try data.write(to: url, options: .atomic)
+        let release = try ReportDocument.json(self)
+        try ReportDocument.change(at: folder.appending(path: "disc.json"), orNew: true) { $0.root["release"] = release }
     }
 }
 

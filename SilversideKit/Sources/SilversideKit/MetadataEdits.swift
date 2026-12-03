@@ -171,9 +171,7 @@ public struct MetadataEdits: Equatable, Sendable {
 
     /// The edits in a report file's data, read already.
     public static func read(fromReportData data: Data) -> MetadataEdits? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let edits = object["edits"]
-        else { return nil }
+        guard let edits = (try? ReportDocument(data: data))?.root["edits"] else { return nil }
         return try? JSONDecoder().decode(MetadataEdits.self, from: JSONSerialization.data(withJSONObject: edits))
     }
 
@@ -205,15 +203,9 @@ public struct MetadataEdits: Equatable, Sendable {
 
     /// Sets "edits" in a report file (removes it when there are none), and keeps every other key.
     public func save(inReportAt url: URL) throws {
-        var object = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]) ?? [:]
-        if isEmpty {
-            object["edits"] = nil
-        } else {
-            object["edits"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(self))
-        }
-        let data = try JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        try data.write(to: url, options: .atomic)
+        // The edits are beside the report, in a manifest too.
+        let edits: Any? = try isEmpty ? nil : ReportDocument.json(self)
+        try ReportDocument.change(at: url, orNew: true) { $0.root["edits"] = edits }
     }
 }
 
@@ -263,11 +255,10 @@ public struct RipIdentity: Codable, Equatable, Sendable {
     /// The rip of the report in this file: a rip's disc.json, the album folder's report, or
     /// the archive's manifest, which keeps the report under "ripReport". Nil if the file has neither.
     public init?(reportAt url: URL) {
-        guard let data = try? Data(contentsOf: url),
-            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        let report = object["ripReport"] as? [String: Any] ?? object
-        guard let toc = report["toc"] as? String ?? object["toc"] as? String, let ripped = report["date"] as? String
+        guard let document = try? ReportDocument(contentsOf: url) else { return nil }
+        let report = document.report
+        guard let toc = report["toc"] as? String ?? document.root["toc"] as? String,
+            let ripped = report["date"] as? String
         else { return nil }
         self.toc = toc
         self.ripped = ripped

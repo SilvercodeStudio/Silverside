@@ -797,20 +797,8 @@ public struct RipReport: Codable, Equatable, Sendable {
         /// Sets "encoding" in a report file (a rip's disc.json, or an archive manifest's
         /// "ripReport"), and keeps every other key. The album folder is kept relative to the library.
         public func save(inReportAt url: URL) throws {
-            var object = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]) ?? [:]
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            let value = try JSONSerialization.jsonObject(
-                with: encoder.encode(stored(library: Self.defaultLibrary())))
-            if var nested = object["ripReport"] as? [String: Any] {
-                nested["encoding"] = value
-                object["ripReport"] = nested
-            } else {
-                object["encoding"] = value
-            }
-            let data = try JSONSerialization.data(
-                withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            try data.write(to: url, options: .atomic)
+            let value = try ReportDocument.json(stored(library: Self.defaultLibrary()))
+            try ReportDocument.change(at: url, orNew: true) { $0.report["encoding"] = value }
         }
     }
 
@@ -850,35 +838,26 @@ public struct RipReport: Codable, Equatable, Sendable {
     @discardableResult
     public static func update(reportAt url: URL, _ change: (inout RipReport) throws -> Void) throws -> RipReport {
         var report = try read(from: url)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
         // The album folder as the file keeps it: relative to the library.
         let library = Encoding.defaultLibrary()
         func keys(_ report: RipReport) throws -> [String: Any] {
-            try JSONSerialization.jsonObject(with: encoder.encode(report.stored(library: library))) as? [String: Any]
-                ?? [:]
+            try ReportDocument.json(report.stored(library: library)) as? [String: Any] ?? [:]
         }
         let before = try keys(report)
         try change(&report)
         let after = try keys(report)
-        var object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:]
-        let nested = object["ripReport"] as? [String: Any]
-        var target = nested ?? object
-        for key in before.keys where after[key] == nil { target[key] = nil }
-        // A manifest's release fills in for its report's, so an unchanged one stays where it is.
-        for (key, value) in after where (before[key] as? NSObject)?.isEqual(value) != true { target[key] = value }
-        if nested != nil {
-            object["ripReport"] = target
+        let releaseChanged = (before["release"] as? NSObject)?.isEqual(after["release"]) != true
+        try ReportDocument.change(at: url) { document in
+            var target = document.report
+            for key in before.keys where after[key] == nil { target[key] = nil }
+            // A manifest's release fills in for its report's, so an unchanged one stays where it is.
+            for (key, value) in after where (before[key] as? NSObject)?.isEqual(value) != true { target[key] = value }
+            document.report = target
             // `RippedDisc` takes the manifest's own release, so a changed one goes there too.
-            if object["release"] != nil, (before["release"] as? NSObject)?.isEqual(after["release"]) != true {
-                object["release"] = after["release"]
+            if document.isManifest, document.root["release"] != nil, releaseChanged {
+                document.root["release"] = after["release"]
             }
-        } else {
-            object = target
         }
-        let data = try JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        try data.write(to: url, options: .atomic)
         return report
     }
 
@@ -901,13 +880,14 @@ public struct RipReport: Codable, Equatable, Sendable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let report = try? decoder.decode(RipReport.self, from: data) { return report }
-        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        guard let nested = object?["ripReport"] else {
+        let document = try ReportDocument(data: data)
+        guard document.isManifest else {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: [], debugDescription: "\(url.lastPathComponent) has no rip report."))
         }
-        var report = try decoder.decode(RipReport.self, from: JSONSerialization.data(withJSONObject: nested))
-        if report.release == nil, let release = object?["release"] {
+        var report = try decoder.decode(
+            RipReport.self, from: JSONSerialization.data(withJSONObject: document.report))
+        if report.release == nil, let release = document.root["release"] {
             report.release = try? JSONDecoder().decode(
                 MusicBrainzRelease.self, from: JSONSerialization.data(withJSONObject: release))
         }
@@ -933,18 +913,9 @@ extension RipReport {
     /// that are not verified, and its WAV files go after the encoding as a verified rip's do.
     /// The other keys of the file stay, and the Markdown report beside a rip's disc.json says it.
     public static func accept(reportAt url: URL, date: Date = Date()) throws {
-        var object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:]
         let stamp = ISO8601DateFormatter().string(
             from: Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down)))
-        if var nested = object["ripReport"] as? [String: Any] {
-            nested["accepted"] = stamp
-            object["ripReport"] = nested
-        } else {
-            object["accepted"] = stamp
-        }
-        let data = try JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        try data.write(to: url, options: .atomic)
+        try ReportDocument.change(at: url) { $0.report["accepted"] = stamp }
         let markdown = url.deletingLastPathComponent().appending(path: "Rip Report.md")
         if url.lastPathComponent == "disc.json", FileManager.default.fileExists(atPath: markdown.path) {
             try read(from: url).writeReadable(to: markdown)
@@ -977,16 +948,7 @@ extension RipReport {
             }
         }
         for url in files {
-            var object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:]
-            if var nested = object["ripReport"] as? [String: Any] {
-                nested["notes"] = kept
-                object["ripReport"] = nested
-            } else {
-                object["notes"] = kept
-            }
-            let data = try JSONSerialization.data(
-                withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-            try data.write(to: url, options: .atomic)
+            try ReportDocument.change(at: url) { $0.report["notes"] = kept }
         }
         var updated = report
         updated.notes = kept

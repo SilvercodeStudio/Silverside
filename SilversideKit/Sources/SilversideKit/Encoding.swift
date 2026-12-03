@@ -125,9 +125,9 @@ public struct RippedDisc: Sendable {
         self.folder = folder
         reportFile = folder.appending(path: "disc.json")
         let data = try Data(contentsOf: folder.appending(path: "disc.json"))
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let tocString = object["toc"] as? String
-        else { throw EncodingError.noDiscJSON(folder) }
+        let document = try ReportDocument(data: data)
+        let object = document.root
+        guard let tocString = object["toc"] as? String else { throw EncodingError.noDiscJSON(folder) }
         toc = try TOC(ctdbTOCString: tocString)
         release = try (object["release"]).map {
             try JSONDecoder().decode(MusicBrainzRelease.self, from: JSONSerialization.data(withJSONObject: $0))
@@ -137,7 +137,7 @@ public struct RippedDisc: Sendable {
         }
         if let edits, let original = release { release = edits.applied(to: original, toc: toc) }
         // A rip's report is disc.json itself, or the archive's "ripReport".
-        let report = (object["ripReport"] as? [String: Any]) ?? (object["tracks"] != nil ? object : nil)
+        let report = document.isManifest || object["tracks"] != nil ? document.report : nil
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         self.report = try? report.map {

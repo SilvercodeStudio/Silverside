@@ -192,18 +192,10 @@ public struct RipCheck {
     /// Sets the results in a report file, and keeps every other key (the edits, the encoding);
     /// then writes its Markdown again.
     private func save(_ report: RipReport, in file: URL) throws {
-        var object = (try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]) ?? [:]
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let encoded = try JSONSerialization.jsonObject(with: encoder.encode(report)) as? [String: Any] else {
-            return
+        guard let encoded = try ReportDocument.json(report) as? [String: Any] else { return }
+        try ReportDocument.change(at: file) { document in
+            for key in ["tracks", "ctdb", "checkedAgain"] { document.report[key] = encoded[key] }
         }
-        var target = (object["ripReport"] as? [String: Any]) ?? object
-        for key in ["tracks", "ctdb", "checkedAgain"] { target[key] = encoded[key] }
-        if object["ripReport"] != nil { object["ripReport"] = target } else { object = target }
-        let data = try JSONSerialization.data(
-            withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        try data.write(to: file, options: .atomic)
 
         var shown = report
         if let release = report.release, let toc = try? TOC(ctdbTOCString: report.toc) {

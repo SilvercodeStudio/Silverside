@@ -291,10 +291,11 @@ final class AppModel {
             libraryShown = true
             return
         }
-        let run = LibraryRun(title: title, encode: encode, update: update)
+        let run = LibraryRun(
+            title: title, .library(encode: encode, update: update, cover: cover, discCovers: discCovers))
         library = run
         libraryShown = true
-        run.start(settings: settings, cover: cover, discCovers: discCovers) { [weak self] in
+        run.start(settings: settings) { [weak self] in
             self?.coverVersion += 1
             self?.refreshRecentRips()
         }
@@ -343,11 +344,10 @@ final class AppModel {
             return
         }
         let run = LibraryRun(
-            title: rip.title, encode: [], update: [],
-            hdcd: LibraryRun.HDCDDecode(rip: rip, beside: beside, format: format, suffix: suffix))
+            title: rip.title, .hdcd(LibraryRun.HDCDDecode(rip: rip, beside: beside, format: format, suffix: suffix)))
         library = run
         libraryShown = true
-        run.start(settings: settings, cover: nil) { [weak self] in
+        run.start(settings: settings) { [weak self] in
             self?.refreshRecentRips()
         }
     }
@@ -360,11 +360,10 @@ final class AppModel {
             return
         }
         let run = LibraryRun(
-            title: rip.title, encode: [], update: [],
-            dts: LibraryRun.DTSDecode(rip: rip, beside: beside, format: format, suffix: suffix))
+            title: rip.title, .dts(LibraryRun.DTSDecode(rip: rip, beside: beside, format: format, suffix: suffix)))
         library = run
         libraryShown = true
-        run.start(settings: settings, cover: nil) { [weak self] in
+        run.start(settings: settings) { [weak self] in
             self?.refreshRecentRips()
         }
     }
@@ -424,10 +423,10 @@ final class AppModel {
             libraryShown = true
             return
         }
-        let run = LibraryRun(title: rip.title, encode: [], update: [], music: rip)
+        let run = LibraryRun(title: rip.title, .music(rip))
         library = run
         libraryShown = true
-        run.start(settings: settings, cover: nil) { [weak self] in
+        run.start(settings: settings) { [weak self] in
             self?.refreshRecentRips()
         }
     }
@@ -1287,12 +1286,12 @@ final class AppModel {
                 cover = try? await CoverArtClient().frontCover(
                     of: release, from: ReleaseCoverStore().artworkRelease(forReleaseID: release.id))
             }
-            let run = LibraryRun(
-                title: rip.title, encode: [], update: others,
-                change: .init(rip: rip, release: release, cover: cover, keepsTrackTitles: keepingTitles))
+            let change = LibraryRun.ReleaseChange(
+                rip: rip, to: .release(release, cover: cover, keepsTrackTitles: keepingTitles))
+            let run = LibraryRun(title: rip.title, .release(change, update: others))
             library = run
             libraryShown = true
-            run.start(settings: settings, cover: nil) { [self] in
+            run.start(settings: settings) { [self] in
                 if run.changedReport != nil, let leavesSet { try? CustomSetStore().remove(leavesSet) }
                 coverVersion += 1
                 refreshRecentRips()
@@ -1323,15 +1322,13 @@ final class AppModel {
                 && (other.report.encoding != nil || !other.hasAudio)
                 && [own.id, release.id].contains(other.report.release?.id)
         }
-        let run = LibraryRun(
-            title: rip.title, encode: [], update: others,
-            change: .init(
-                rip: rip, release: release, cover: ReleaseCoverStore().cover(forReleaseID: release.id),
-                keepsTrackNames: true),
-            leaving: displaced)
+        let change = LibraryRun.ReleaseChange(
+            rip: rip,
+            to: .release(release, cover: ReleaseCoverStore().cover(forReleaseID: release.id), keepsTrackNames: true))
+        let run = LibraryRun(title: rip.title, .release(change, leaving: displaced, update: others))
         library = run
         libraryShown = true
-        run.start(settings: settings, cover: nil) { [self] in
+        run.start(settings: settings) { [self] in
             // The set changes only once the rip's files have, and every rip of the disc that was
             // there has left: else two rips would be that disc. A disc that left its place for
             // this one is out of the set either way.
@@ -1456,10 +1453,10 @@ final class AppModel {
             !displaced.contains { $0.file == other.file } && (other.report.encoding != nil || !other.hasAudio)
                 && other.report.release?.id == set.id
         }
-        let run = LibraryRun(title: set.title, encode: [], update: others, leaving: displaced)
+        let run = LibraryRun(title: set.title, .leaveSet(displaced, update: others))
         library = run
         libraryShown = true
-        run.start(settings: settings, cover: nil) { [self] in
+        run.start(settings: settings) { [self] in
             if displaced.allSatisfy({ run.leftRips.contains($0.file) }) {
                 commit()
             } else {
@@ -1486,12 +1483,10 @@ final class AppModel {
             other.file != rip.file && (other.report.encoding != nil || !other.hasAudio)
                 && other.report.release?.id == own.id
         }
-        let run = LibraryRun(
-            title: rip.title, encode: [], update: others,
-            change: .init(rip: rip, release: own, cover: nil, leavesCustomSet: true))
+        let run = LibraryRun(title: rip.title, .release(.init(rip: rip, to: .ownDisc), update: others))
         library = run
         libraryShown = true
-        run.start(settings: settings, cover: nil) { [self] in
+        run.start(settings: settings) { [self] in
             // The set changes only once the rip's files have.
             if run.changedReport != nil { try? CustomSetStore().remove(toc) }
             refreshRecentRips()
@@ -1508,11 +1503,10 @@ final class AppModel {
                 && other.report.release?.id == old.id
         }
         let run = LibraryRun(
-            title: rip.title, encode: [], update: others,
-            change: .init(rip: rip, release: old, cover: nil, dropsRelease: true))
+            title: rip.title, .release(.init(rip: rip, to: .noRelease(old: old)), update: others))
         library = run
         libraryShown = true
-        run.start(settings: settings, cover: nil) { [self] in
+        run.start(settings: settings) { [self] in
             if run.changedReport != nil {
                 for slot in drives
                 where slot.disc?.toc.ctdbTOCString == rip.report.toc && slot.disc?.release?.id == old.id

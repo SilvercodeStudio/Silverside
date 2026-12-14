@@ -7,31 +7,13 @@ public enum MP3Encoder {
     /// The `lame` program: on the PATH, or where Homebrew puts it. Nil if it is not installed.
     /// The environment variable `SILVERSIDE_LAME` can name another one, or with `none` act as
     /// if there were none, to try what people without it see.
-    public static func lame() -> URL? {
-        let environment = ProcessInfo.processInfo.environment
-        if let chosen = environment["SILVERSIDE_LAME"], !chosen.isEmpty {
-            guard chosen != "none", FileManager.default.isExecutableFile(atPath: chosen) else { return nil }
-            return URL(filePath: chosen)
-        }
-        let path = environment["PATH"] ?? ""
-        let folders = path.split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin"]
-        return folders.map { URL(filePath: $0).appending(path: "lame") }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
+    public static func lame() -> URL? { ExternalProgram.find("lame", variable: "SILVERSIDE_LAME") }
 
     /// "LAME 3.100", from `lame --version`. Nil if it does not answer as LAME does.
     public static func version(of lame: URL) -> String? {
-        let process = Process()
-        process.executableURL = lame
-        process.arguments = ["--version"]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        guard let answer = try? ExternalProgram.run(lame, ["--version"]) else { return nil }
         // "LAME 64bits version 3.100 (https://lame.sourceforge.io)"
-        let line = String(decoding: data, as: UTF8.self).split(separator: "\n").first ?? ""
+        let line = String(decoding: answer.output, as: UTF8.self).split(separator: "\n").first ?? ""
         guard let range = line.range(of: "version ") else { return nil }
         return line[range.upperBound...].split(separator: " ").first.map { "LAME \($0)" }
     }
@@ -48,28 +30,11 @@ public enum MP3Encoder {
         _ pcm: TrackPCM, to url: URL, lame: URL, options: MP3Options = MP3Options()
     ) throws {
         let bitWidth = pcm.bitsPerSample == 24 ? "32" : "16"
-        let process = Process()
-        process.executableURL = lame
-        process.arguments =
+        let arguments =
             ["--quiet", "-r", "-s", "44.1", "--bitwidth", bitWidth, "--signed", "--little-endian", "-m", "j"]
             + options.lameArguments + ["-", url.path]
-        let input = Pipe()
-        let errors = Pipe()
-        process.standardInput = input
-        process.standardError = errors
-        // A write to a pipe whose reader has exited must fail, not end this whole process
-        // with SIGPIPE (which Foundation's Pipe does not turn off).
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        // Take what lame says as it says it, so that a full pipe can never block it.
-        let said = CollectedOutput()
-        errors.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil } else { said.append(data) }
-        }
-        try process.run()
-        // Write the PCM in parts of 1 second, as little-endian bytes.
-        let writer = input.fileHandleForWriting
-        do {
+        // The PCM goes in parts of 1 second, as little-endian bytes.
+        let ended = try ExternalProgram.run(lame, arguments) { writer in
             switch pcm {
             case .cd(let samples):
                 for start in stride(from: 0, to: samples.count, by: 44_100) {
@@ -82,30 +47,8 @@ public enum MP3Encoder {
                     try writer.write(contentsOf: part.withUnsafeBytes { Data($0) })
                 }
             }
-            try writer.close()
-        } catch {
-            // lame stopped reading, so it has exited or is about to: its message says why.
-            try? writer.close()
         }
-        process.waitUntilExit()
-        errors.fileHandleForReading.readabilityHandler = nil
-        said.append(errors.fileHandleForReading.readDataToEndOfFile())
-        guard process.terminationStatus == 0 else {
-            throw MP3Error.lameFailed(
-                status: process.terminationStatus, message: String(decoding: said.data, as: UTF8.self))
-        }
-    }
-
-    /// What a program wrote to a pipe, collected from any thread.
-    private final class CollectedOutput: @unchecked Sendable {
-        private let lock = NSLock()
-        private var collected = Data()
-
-        func append(_ more: Data) {
-            lock.withLock { collected.append(more) }
-        }
-
-        var data: Data { lock.withLock { collected } }
+        guard ended.status == 0 else { throw MP3Error.lameFailed(status: ended.status, message: ended.message) }
     }
 }
 

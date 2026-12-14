@@ -109,13 +109,7 @@ nonisolated struct RecentRip: Identifiable, Sendable {
     /// The tracks that AccurateRip or CTDB proves.
     var verifiedCount: Int { Self.verifiedCount(of: report) }
 
-    static func verifiedCount(of report: RipReport) -> Int {
-        let wholeDisc = report.ctdb.status == .verified || report.ctdb.status == .repaired
-        return report.tracks.filter {
-            wholeDisc || $0.accurateRip == .accurate || $0.accurateRip == .otherPressings
-                || ($0.ctdbConfidence ?? 0) > 0
-        }.count
-    }
+    static func verifiedCount(of report: RipReport) -> Int { report.tracks.filter(report.proves).count }
 
     /// The artist, when the rip was made (two rips of a disc look alike otherwise), and what
     /// is not verified. The drive is in `details`, for a tooltip: its names wrap badly.

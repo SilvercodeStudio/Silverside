@@ -40,7 +40,7 @@ public struct RipCheck {
         /// The outcome in a sentence, for people.
         public var summary: String {
             var accurateRip: String
-            let accurate = after.tracks.filter { $0.accurateRip == .accurate || $0.accurateRip == .otherPressings }
+            let accurate = after.tracks.filter(\.accurateRip.isMatch)
             if after.tracks.allSatisfy({ $0.accurateRip == .notInDatabase }) {
                 accurateRip = "AccurateRip does not have this disc yet"
             } else {
@@ -135,33 +135,19 @@ public struct RipCheck {
         }
         for (position, reported) in before.tracks.enumerated() {
             guard let index = audioTracks.firstIndex(where: { $0.number == reported.number }) else { continue }
-            let known = records.entries(forTrackAt: index)
             var checked = reported
-            checked.accurateRipConfidence = nil
-            checked.matchingOffsets = []
-            checked.accurateRip = .unmatched(trackAt: index, records: records)
             checked.accurateRipTop = .top(trackAt: index, records: records)
-            if case .accurate(let v1, let v2) = RipPool.verification(
-                of: samples[position], track: audioTracks[index], toc: toc, records: records)
-            {
-                checked.accurateRip = .accurate
-                checked.accurateRipConfidence = [v1, v2]
-                checked.matchingOffsets = [before.drive.readOffset]
-            } else if wholeDisc,
-                let shift = DiscRepairer.otherPressingShift(
-                    of: discAudio, start: starts[position], length: samples[position].count,
-                    edges: (index == 0, index == audioTracks.count - 1), known: known)
-            {
-                checked.accurateRip = .otherPressings
-                checked.matchingOffsets = [before.drive.readOffset + shift]
-            }
-            let wasRight = reported.accurateRip == .accurate || reported.accurateRip == .otherPressings
-            let isRight = checked.accurateRip == .accurate || checked.accurateRip == .otherPressings
-            if isRight || !wasRight { after.tracks[position] = checked }
+            checked.record(
+                .check(
+                    samples[position], trackAt: index, edges: (index == 0, index == audioTracks.count - 1),
+                    records: records, readOffset: before.drive.readOffset,
+                    disc: wholeDisc ? (discAudio, starts[position]) : nil))
+            // An earlier match stays when this lookup finds less.
+            if checked.accurateRip.isMatch || !reported.accurateRip.isMatch { after.tracks[position] = checked }
         }
 
         // A rip that CTDB verified or repaired stays so: its entry does not go away.
-        if wholeDisc, before.ctdb.status != .verified, before.ctdb.status != .repaired {
+        if wholeDisc, !before.ctdb.provesDisc {
             if entries.isEmpty {
                 after.ctdb = RipReport.CTDBResult(status: .notInDatabase)
             } else {

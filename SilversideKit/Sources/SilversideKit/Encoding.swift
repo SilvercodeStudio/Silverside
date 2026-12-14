@@ -200,8 +200,7 @@ extension RippedDisc {
             encoding.file(ofTrack: track.number).map {
                 Track(
                     number: track.number, file: folder.appending(path: $0),
-                    isVerified: report.isVerified || track.accurateRip == .accurate
-                        || track.accurateRip == .otherPressings || (track.ctdbConfidence ?? 0) > 0,
+                    isVerified: report.isVerified || track.isProved,
                     isrc: track.isrc)
             }
         }

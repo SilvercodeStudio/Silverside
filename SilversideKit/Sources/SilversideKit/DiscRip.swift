@@ -771,7 +771,7 @@ public struct DiscRip {
             events(.checkingCTDB)
             let ctdbStarted = Date()
             defer { ctdbSeconds = Int(Date().timeIntervalSince(ctdbStarted)) }
-            let errorFree = reports.allSatisfy { $0.accurateRip == .accurate || $0.accurateRip == .otherPressings }
+            let errorFree = reports.allSatisfy(\.accurateRip.isMatch)
             var repairer = DiscRepairer(
                 toc: toc, records: records, entries: entries, reader: options.singlePass ? nil : reader)
             repairer.cacheFlushSectors = profile.cacheFlushSectors
@@ -801,8 +801,7 @@ public struct DiscRip {
                     let url = folder.appending(path: name)
                     var audio = TrackAudio(samples: repair.samples(ofTrack: index))
                     audio.add(repair.alternatives(ofTrack: index))
-                    let isRight = report.accurateRip == .accurate || report.accurateRip == .otherPressings
-                    if isRight || audio.alternatives.isEmpty || ctdb.status == .repaired {
+                    if report.accurateRip.isMatch || audio.alternatives.isEmpty || ctdb.status == .repaired {
                         try? FileManager.default.removeItem(at: url)
                         written.remove(name)
                     } else {
@@ -1284,7 +1283,6 @@ public struct DiscRip {
         report.accurateRipTop = .top(trackAt: toc.audioTracks.firstIndex(of: track) ?? 0, records: records)
         if options.singlePass {
             let rip = try ripper.rip(track) { events(.reading($0)) }
-            report.matchingOffsets = rip.matchingOffsets
             report.c2Sectors = rip.c2Samples.map { Array(Set($0.map { $0 / CDDA.samplesPerSector })).sorted() }
             report.c2Ignored =
                 SecureRipper.c2FlagsMeanNothing(flagged: report.c2Sectors?.count ?? 0, sectors: report.sectors)
@@ -1292,17 +1290,12 @@ public struct DiscRip {
             report.unreadableSectors = Array(Set(rip.unreadableSamples.map { $0 / CDDA.samplesPerSector })).sorted()
             report.recordSubchannel(rip.subchannel)
             report.recordIndexes(of: track, in: toc, positions: rip.qPositions, drive: drive)
-            switch rip.verification {
-            case .accurate(let v1, let v2):
-                report.accurateRip = .accurate
-                report.accurateRipConfidence = [v1, v2]
-            case .notAccurate: report.accurateRip = rip.matchingOffsets.isEmpty ? .notAccurate : .otherPressings
-            case .notChecked: report.accurateRip = unmatched
-            }
+            report.record(
+                AccurateRipAssessment(
+                    verification: rip.verification, matchingOffsets: rip.matchingOffsets, unmatched: unmatched))
             return TrackResult(audio: TrackAudio(samples: rip.samples), report: report, summary: rip.summary)
         }
         let rip = try secure.rip(track)
-        report.matchingOffsets = rip.matchingOffsets
         report.cacheFlushIncomplete = rip.cacheFlushIncomplete ? true : nil
         report.rereadsLeftToRepair = rip.rereadsLeftToRepair ? true : nil
         report.fullReads = rip.fullReads
@@ -1315,21 +1308,13 @@ public struct DiscRip {
         report.unreadableSectors = rip.unreadableSectors
         report.recordSubchannel(rip.subchannel)
         report.recordIndexes(of: track, in: toc, positions: rip.qPositions, drive: drive)
-        switch rip.status {
-        case .accurate(let v1, let v2):
-            report.accurateRip = .accurate
-            report.accurateRipConfidence = [v1, v2]
-        case .matchesOtherPressings: report.accurateRip = .otherPressings
-        case .verifiedByCTDB(let confidence):
-            report.accurateRip = unmatched
-            report.ctdbConfidence = confidence
-        case .consistent, .consistentButNotAccurate, .suspect: report.accurateRip = unmatched
-        }
+        report.record(
+            AccurateRipAssessment(secureStatus: rip.status, matchingOffsets: rip.matchingOffsets, unmatched: unmatched))
+        if case .verifiedByCTDB(let confidence) = rip.status { report.ctdbConfidence = confidence }
         // A track free of errors needs no suspects: they could only let a repair change it.
-        let errorFree =
-            report.accurateRip == .accurate || report.accurateRip == .otherPressings || (report.ctdbConfidence ?? 0) > 0
         return TrackResult(
-            audio: errorFree ? TrackAudio(samples: rip.samples) : TrackAudio(rip), report: report, summary: rip.summary)
+            audio: report.isProved ? TrackAudio(samples: rip.samples) : TrackAudio(rip), report: report,
+            summary: rip.summary)
     }
 
     /// Test and copy: one more read of the whole track, after a cache flush so that it comes
@@ -1357,9 +1342,7 @@ public struct DiscRip {
     /// version replaces this read; otherwise every version joins the repair, and their majority
     /// is the track's audio.
     private func pool(_ track: TOC.Track, toc: TOC, records: [AccurateRipRecord], into result: inout TrackResult) {
-        guard !options.pool.isEmpty, result.report.accurateRip != .accurate,
-            result.report.accurateRip != .otherPressings, (result.report.ctdbConfidence ?? 0) == 0
-        else { return }
+        guard !options.pool.isEmpty, !result.report.isProved else { return }
         let pooled = RipPool.versions(of: track, toc: toc, in: options.pool, records: records)
         for file in pooled.skipped { events(.poolFileSkipped(file)) }
         for version in pooled.versions {
@@ -1367,8 +1350,8 @@ public struct DiscRip {
                 of: version, track: track, toc: toc, records: records)
             {
                 result.audio = TrackAudio(samples: version)
-                result.report.accurateRip = .accurate
-                result.report.accurateRipConfidence = [v1, v2]
+                // The offsets stay the first read's.
+                result.report.record(.accurate(v1: v1, v2: v2, at: result.report.matchingOffsets))
                 result.summary += "; an earlier rip is accurate (v1 \(v1), v2 \(v2) submissions) and is used"
                 return
             }
@@ -1397,8 +1380,7 @@ public struct DiscRip {
         if case .accurate(let v1, let v2) = RipPool.verification(
             of: majority, track: track, toc: toc, records: records)
         {
-            result.report.accurateRip = .accurate
-            result.report.accurateRipConfidence = [v1, v2]
+            result.report.record(.accurate(v1: v1, v2: v2, at: result.report.matchingOffsets))
             // Accurate audio needs no suspects: they could only let a repair change it.
             result.audio = TrackAudio(samples: majority)
             result.summary += "; the majority of the versions is accurate (v1 \(v1), v2 \(v2) submissions)"

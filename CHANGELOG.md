@@ -5,6 +5,18 @@ command-line tool.
 
 ## 0.9.12 (not released yet)
 
+### Changed
+
+- The app looks through the rips folder and the library once at a time. Work
+  on many rips, such as Check Again, used to start a new look after each rip
+  while the others still ran, which was slow with a library on a NAS.
+
+### Fixed
+
+- Change Release could start while other work on the library ran, if that
+  work began while MusicBrainz was answering, and both then changed files at
+  once. It now says that the release was not changed.
+
 ## 0.9.11 (2026-12-02)
 
 Adds fixes and speedups for different drives, and better detection when

@@ -275,11 +275,7 @@ extension RipReport {
     /// audio is what the disc holds, so another rip would read it again (a CD-R of *Wish You
     /// Were Here*, 2026-11-07: tracks 1-3 and 5 read 4 times alike, none accurate).
     var readsAgreeWithoutDamage: Bool {
-        let wholeDisc = ctdb.status == .verified || ctdb.status == .repaired
-        let failed = tracks.filter {
-            !wholeDisc && $0.accurateRip != .accurate && $0.accurateRip != .otherPressings
-                && ($0.ctdbConfidence ?? 0) == 0
-        }
+        let failed = tracks.filter { !proves($0) }
         return !failed.isEmpty
             && failed.allSatisfy {
                 $0.fullReads >= 2 && $0.suspectSectors.isEmpty && $0.c2Sectors == [] && $0.c2Ignored != true

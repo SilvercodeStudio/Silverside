@@ -349,11 +349,7 @@ enum TrackVerdict {
     case notVerified
 
     init(_ track: RipReport.Track, ctdb: RipReport.CTDBResult?) {
-        let wholeDisc = ctdb?.status == .verified || ctdb?.status == .repaired
-        let proved =
-            track.accurateRip == .accurate || track.accurateRip == .otherPressings || (track.ctdbConfidence ?? 0) > 0
-            || wholeDisc
-        if proved {
+        if track.isProved || ctdb?.provesDisc == true {
             self = track.repairedSamples > 0 ? .repaired : .verified
         } else if track.accurateRip == .notAccurate || !track.unresolvedSectors.isEmpty
             || ctdb?.status == .notVerified || ctdb?.status == .partlyRepaired

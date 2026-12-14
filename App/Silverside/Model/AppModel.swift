@@ -282,23 +282,29 @@ final class AppModel {
         return sets.first { $0.releaseID == id }
     }
 
+    /// Shows a library run in its sheet and starts it. When one is under way, that one shows,
+    /// `run` does not start, and the answer is false: two would rewrite the same files.
+    /// `onFinish` runs when the run ends, before the lists are looked at again.
+    @discardableResult
+    private func start(_ run: LibraryRun, onFinish: @escaping @MainActor () -> Void = {}) -> Bool {
+        libraryShown = true
+        guard library?.isRunning != true else { return false }
+        library = run
+        run.start(settings: settings) { [self] in
+            onFinish()
+            refreshRecentRips()
+        }
+        return true
+    }
+
     /// Encodes rips into the library, and brings encoded ones up to date, in a sheet.
     func startLibraryRun(
         title: String, encode: [RecentRip], update: [RecentRip], cover: CoverImage? = nil,
         discCovers: [URL: DiscCoverChange] = [:]
     ) {
-        guard library?.isRunning != true else {
-            libraryShown = true
-            return
-        }
         let run = LibraryRun(
             title: title, .library(encode: encode, update: update, cover: cover, discCovers: discCovers))
-        library = run
-        libraryShown = true
-        run.start(settings: settings) { [weak self] in
-            self?.coverVersion += 1
-            self?.refreshRecentRips()
-        }
+        start(run) { [self] in coverVersion += 1 }
     }
 
     /// Each disc of a box set takes its own sleeve from the Cover Art Archive, from now on (a
@@ -313,9 +319,7 @@ final class AppModel {
                 }
             } ?? []
         guard !rips.isEmpty else { return }
-        workCount += 1
-        Task { @MainActor in
-            defer { workCount -= 1 }
+        startWork { [self] in
             do {
                 let images = try await CoverArtClient().images(releaseID: release.id)
                 var covers = [URL: DiscCoverChange]()
@@ -339,33 +343,19 @@ final class AppModel {
     /// Decodes an earlier rip's HDCD codes: beside its album, its title ending in `suffix`, or
     /// in place of its files.
     func startHDCDDecode(_ rip: RecentRip, beside: Bool, format: AudioFormat, suffix: String) {
-        guard library?.isRunning != true else {
-            libraryShown = true
-            return
-        }
-        let run = LibraryRun(
-            title: rip.title, .hdcd(LibraryRun.HDCDDecode(rip: rip, beside: beside, format: format, suffix: suffix)))
-        library = run
-        libraryShown = true
-        run.start(settings: settings) { [weak self] in
-            self?.refreshRecentRips()
-        }
+        start(
+            LibraryRun(
+                title: rip.title,
+                .hdcd(LibraryRun.HDCDDecode(rip: rip, beside: beside, format: format, suffix: suffix))))
     }
 
     /// Decodes an earlier rip's DTS stream with ffmpeg: beside its album, its title ending in
     /// `suffix`, or in place of its files.
     func startDTSDecode(_ rip: RecentRip, beside: Bool, format: AudioFormat, suffix: String) {
-        guard library?.isRunning != true else {
-            libraryShown = true
-            return
-        }
-        let run = LibraryRun(
-            title: rip.title, .dts(LibraryRun.DTSDecode(rip: rip, beside: beside, format: format, suffix: suffix)))
-        library = run
-        libraryShown = true
-        run.start(settings: settings) { [weak self] in
-            self?.refreshRecentRips()
-        }
+        start(
+            LibraryRun(
+                title: rip.title,
+                .dts(LibraryRun.DTSDecode(rip: rip, beside: beside, format: format, suffix: suffix))))
     }
 
     /// True for an earlier rip whose album can go to Apple's Music app: it is encoded, it is
@@ -419,16 +409,7 @@ final class AppModel {
     }
 
     private func startMusicAdd(_ rip: RecentRip) {
-        guard library?.isRunning != true else {
-            libraryShown = true
-            return
-        }
-        let run = LibraryRun(title: rip.title, .music(rip))
-        library = run
-        libraryShown = true
-        run.start(settings: settings) { [weak self] in
-            self?.refreshRecentRips()
-        }
+        start(LibraryRun(title: rip.title, .music(rip)))
     }
 
     /// The earlier rips of a set's discs, in the order of the discs.
@@ -446,9 +427,7 @@ final class AppModel {
     /// A cover for every disc of a set. Nil takes the Cover Art Archive's front cover. The
     /// discs' own covers go, unless `keepingDiscCovers`: then those discs keep embedding theirs.
     func changeCover(ofSet set: RipSet, rips: [RecentRip], to image: CoverImage?, keepingDiscCovers: Bool = false) {
-        workCount += 1
-        Task { @MainActor in
-            defer { workCount -= 1 }
+        startWork { [self] in
             var cover = image
             if cover == nil {
                 try? ReleaseCoverStore().forget(releaseID: set.releaseID)
@@ -480,9 +459,7 @@ final class AppModel {
     /// their rip folders and album folders, in place of the images there.
     func saveArtwork(_ images: [CoverArtImage], of rips: [RecentRip]) {
         let folders = ArtworkOffer.folders(of: rips)
-        workCount += 1
-        Task { @MainActor in
-            defer { workCount -= 1 }
+        startWork { [self] in
             // A cover change just asked for rewrites the same reports: it goes first.
             await coverChange?.value
             while library?.isRunning == true { try? await Task.sleep(for: .milliseconds(250)) }
@@ -758,8 +735,22 @@ final class AppModel {
     /// ends: changes to earlier rips' covers, artwork, releases, and names (a lookup, a download,
     /// files and reports rewritten), and the scans that update the history. Each such task adds
     /// one as it is started, and takes it away when it ends, also while it waits for other work.
-    /// Observed, so that `keepAwakeWhileWorking` sees it change.
+    /// Observed, so that `keepAwakeWhileWorking` sees it change. Only `startWork` changes it.
     private var workCount = 0
+
+    /// Starts work of that kind on the main actor, counted from now until it ends. Work for
+    /// another thread is awaited inside it, so that it stays counted, and runs no more
+    /// urgently than `priority`: a task that waits for another raises it to its own.
+    @discardableResult
+    private func startWork(
+        priority: TaskPriority? = nil, _ work: @escaping @MainActor () async -> Void
+    ) -> Task<Void, Never> {
+        workCount += 1
+        return Task(priority: priority) { @MainActor in
+            defer { workCount -= 1 }
+            await work()
+        }
+    }
     /// Held while work is under way, so the Mac does not sleep or nap through it.
     @ObservationIgnored private var keepAwake: KeepAwake?
 
@@ -1052,11 +1043,18 @@ final class AppModel {
 
     /// True after the first look through the rips folder and the library.
     @ObservationIgnored private var hasScannedRips = false
-    /// The newest scan: an older one that ends after it does not replace its lists.
-    @ObservationIgnored private var scanNumber = 0
+    /// True while a scan runs. There is one at a time: a library on a NAS takes seconds to
+    /// list, and work on many rips asks for the lists after each.
+    @ObservationIgnored private var isScanning = false
+    /// True if the lists were asked for while a scan ran, which may have missed the change:
+    /// another scan follows it.
+    @ObservationIgnored private var scansAgain = false
+    /// What to do after the next scan that starts.
+    @ObservationIgnored private var afterNextScan: [@MainActor () -> Void] = []
 
     /// Looks through the rips folder and the library again. The first time, the history's rips
-    /// show at once, since a library on a NAS can take some seconds to list.
+    /// show at once, since a library on a NAS can take some seconds to list. `completion` runs
+    /// once the lists show a scan that started after this call.
     func refreshRecentRips(then completion: (@MainActor () -> Void)? = nil) {
         #if DEBUG
             // A screenshot scene's rips are the history's as it was then; the folders are not looked at.
@@ -1067,28 +1065,31 @@ final class AppModel {
                 return
             }
         #endif
-        let folder = settings.ripsURL
-        let library = settings.libraryURL
-        let history = history
-        let isFirst = !hasScannedRips
-        scanNumber += 1
-        let number = scanNumber
-        workCount += 1
-        Task.detached(priority: .utility) {
-            if isFirst {
-                let rips = RecentRip.remembered(rips: folder, library: library, history: history)
-                await MainActor.run {
-                    guard !self.hasScannedRips else { return }
-                    self.show(rips)
-                }
+        if let completion { afterNextScan.append(completion) }
+        if isScanning { scansAgain = true } else { scanRips() }
+    }
+
+    private func scanRips() {
+        isScanning = true
+        scansAgain = false
+        let completions = afterNextScan
+        afterNextScan = []
+        let (folder, library, history) = (settings.ripsURL, settings.libraryURL, history)
+        startWork(priority: .utility) { [self] in
+            if !hasScannedRips {
+                show(
+                    await Task.detached(priority: .utility) {
+                        RecentRip.remembered(rips: folder, library: library, history: history)
+                    }.value)
             }
-            let rips = RecentRip.scan(rips: folder, library: library, history: history)
-            await MainActor.run {
-                self.workCount -= 1
-                self.hasScannedRips = true
-                if number == self.scanNumber { self.show(rips) }
-                completion?()
-            }
+            show(
+                await Task.detached(priority: .utility) {
+                    RecentRip.scan(rips: folder, library: library, history: history)
+                }.value)
+            hasScannedRips = true
+            for completion in completions { completion() }
+            isScanning = false
+            if scansAgain { scanRips() }
         }
     }
 
@@ -1109,18 +1110,14 @@ final class AppModel {
         // A replaced rip is not looked for: another rip of the disc is at its place.
         let keys = Set(missingRips.filter { !$0.isReplaced }.map(\.historyKey))
         let history = history
-        workCount += 1
-        Task.detached(priority: .userInitiated) {
-            let found = history.locate(keys, in: folder)
-            await MainActor.run {
-                self.workCount -= 1
-                self.refreshRecentRips()
-                self.alert = AppAlert(
-                    title: found == 0 ? "No moved rips found there" : "Found \(Format.count(found, "rip"))",
-                    message: found == 0
-                        ? "None of the missing rips' reports is in \(folder.path)."
-                        : "The history now has their new places. \(keys.count - found) still missing.")
-            }
+        startWork { [self] in
+            let found = await Task.detached(priority: .userInitiated) { history.locate(keys, in: folder) }.value
+            refreshRecentRips()
+            alert = AppAlert(
+                title: found == 0 ? "No moved rips found there" : "Found \(Format.count(found, "rip"))",
+                message: found == 0
+                    ? "None of the missing rips' reports is in \(folder.path)."
+                    : "The history now has their new places. \(keys.count - found) still missing.")
         }
     }
 
@@ -1201,9 +1198,7 @@ final class AppModel {
     /// Archive's front cover back.
     func changeCover(of rip: RecentRip, to image: CoverImage?) {
         let settings = settings
-        workCount += 1
-        coverChange = Task { @MainActor in
-            defer { workCount -= 1 }
+        coverChange = startWork { [self] in
             do {
                 var cover = image
                 if cover == nil, let release = rip.report.release, !release.isManual {
@@ -1237,9 +1232,7 @@ final class AppModel {
     /// disc embeds the set's cover again. The set's cover and the other discs stay as they are.
     func changeDiscCover(of rip: RecentRip, to image: CoverImage?) {
         let settings = settings
-        workCount += 1
-        coverChange = Task { @MainActor in
-            defer { workCount -= 1 }
+        coverChange = startWork { [self] in
             do {
                 let (file, change): (URL, DiscCoverChange) = (rip.file, image.map { .set($0) } ?? .remove)
                 _ = try await Task.detached {
@@ -1276,9 +1269,7 @@ final class AppModel {
             other.file != rip.file && (other.report.encoding != nil || !other.hasAudio)
                 && [old, chosen.id].contains(other.report.release?.id)
         }
-        workCount += 1
-        Task { @MainActor in
-            defer { workCount -= 1 }
+        startWork { [self] in
             // The picker's releases are the disc lookup's; the details (writers, genre) come by ID.
             let release = ((try? await MusicBrainzClient().release(id: chosen.id)) ?? nil) ?? chosen
             var cover = ReleaseCoverStore().cover(forReleaseID: release.id)
@@ -1289,12 +1280,15 @@ final class AppModel {
             let change = LibraryRun.ReleaseChange(
                 rip: rip, to: .release(release, cover: cover, keepsTrackTitles: keepingTitles))
             let run = LibraryRun(title: rip.title, .release(change, update: others))
-            library = run
-            libraryShown = true
-            run.start(settings: settings) { [self] in
+            let started = start(run) { [self] in
                 if run.changedReport != nil, let leavesSet { try? CustomSetStore().remove(leavesSet) }
                 coverVersion += 1
-                refreshRecentRips()
+            }
+            // Other library work began while MusicBrainz answered.
+            if !started {
+                alert = AppAlert(
+                    title: "The release was not changed",
+                    message: "Other work on the library started first. Try again when it ends.")
             }
         }
     }
@@ -1326,9 +1320,7 @@ final class AppModel {
             rip: rip,
             to: .release(release, cover: ReleaseCoverStore().cover(forReleaseID: release.id), keepsTrackNames: true))
         let run = LibraryRun(title: rip.title, .release(change, leaving: displaced, update: others))
-        library = run
-        libraryShown = true
-        run.start(settings: settings) { [self] in
+        start(run) { [self] in
             // The set changes only once the rip's files have, and every rip of the disc that was
             // there has left: else two rips would be that disc. A disc that left its place for
             // this one is out of the set either way.
@@ -1349,7 +1341,6 @@ final class AppModel {
                 }
             }
             coverVersion += 1
-            refreshRecentRips()
         }
     }
 
@@ -1454,9 +1445,7 @@ final class AppModel {
                 && other.report.release?.id == set.id
         }
         let run = LibraryRun(title: set.title, .leaveSet(displaced, update: others))
-        library = run
-        libraryShown = true
-        run.start(settings: settings) { [self] in
+        start(run) { [self] in
             if displaced.allSatisfy({ run.leftRips.contains($0.file) }) {
                 commit()
             } else {
@@ -1468,7 +1457,6 @@ final class AppModel {
                     title: "The disc was not put in the set",
                     message: "The earlier rip of disc \(position) could not leave the set. The log says why.")
             }
-            refreshRecentRips()
         }
     }
 
@@ -1484,12 +1472,9 @@ final class AppModel {
                 && other.report.release?.id == own.id
         }
         let run = LibraryRun(title: rip.title, .release(.init(rip: rip, to: .ownDisc), update: others))
-        library = run
-        libraryShown = true
-        run.start(settings: settings) { [self] in
+        start(run) {
             // The set changes only once the rip's files have.
             if run.changedReport != nil { try? CustomSetStore().remove(toc) }
-            refreshRecentRips()
         }
     }
 
@@ -1504,9 +1489,7 @@ final class AppModel {
         }
         let run = LibraryRun(
             title: rip.title, .release(.init(rip: rip, to: .noRelease(old: old)), update: others))
-        library = run
-        libraryShown = true
-        run.start(settings: settings) { [self] in
+        start(run) { [self] in
             if run.changedReport != nil {
                 for slot in drives
                 where slot.disc?.toc.ctdbTOCString == rip.report.toc && slot.disc?.release?.id == old.id
@@ -1516,7 +1499,6 @@ final class AppModel {
                 }
             }
             coverVersion += 1
-            refreshRecentRips()
         }
     }
 
@@ -1529,9 +1511,7 @@ final class AppModel {
             !lookingUpReleases.contains(release.id)
         else { return }
         lookingUpReleases.insert(release.id)
-        workCount += 1
-        Task { @MainActor in
-            defer { workCount -= 1 }
+        startWork { [self] in
             defer { lookingUpReleases.remove(release.id) }
             let fresh: MusicBrainzRelease?
             do {

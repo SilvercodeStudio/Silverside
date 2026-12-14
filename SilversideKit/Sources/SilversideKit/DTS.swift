@@ -204,88 +204,27 @@ public enum FFmpeg {
     /// The `ffmpeg` program: on the PATH, or where Homebrew puts it. Nil if it is not installed.
     /// The environment variable `SILVERSIDE_FFMPEG` can name another one, or with `none` act as
     /// if there were none, to try what people without it see.
-    public static func program() -> URL? {
-        let environment = ProcessInfo.processInfo.environment
-        if let chosen = environment["SILVERSIDE_FFMPEG"], !chosen.isEmpty {
-            guard chosen != "none", FileManager.default.isExecutableFile(atPath: chosen) else { return nil }
-            return URL(filePath: chosen)
-        }
-        let path = environment["PATH"] ?? ""
-        let folders = path.split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin"]
-        return folders.map { URL(filePath: $0).appending(path: "ffmpeg") }
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
+    public static func program() -> URL? { ExternalProgram.find("ffmpeg", variable: "SILVERSIDE_FFMPEG") }
 
     /// "FFmpeg 9.0.2", from `ffmpeg -version`. Nil if it does not answer as FFmpeg does.
     public static func version(of ffmpeg: URL) -> String? {
-        let process = Process()
-        process.executableURL = ffmpeg
-        process.arguments = ["-hide_banner", "-version"]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        guard let answer = try? ExternalProgram.run(ffmpeg, ["-hide_banner", "-version"]) else { return nil }
         // "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
-        let words = (String(decoding: data, as: UTF8.self).split(separator: "\n").first ?? "").split(separator: " ")
+        let words = (String(decoding: answer.output, as: UTF8.self).split(separator: "\n").first ?? "")
+            .split(separator: " ")
         guard words.count >= 3, words[0] == "ffmpeg", words[1] == "version" else { return nil }
         return "FFmpeg \(words[2])"
     }
 
     /// Decodes whole DTS frames, one after another, into 32-bit audio, through `ffmpeg`.
     static func decodeDTS(_ stream: Data, ffmpeg: URL) throws -> SurroundPCM {
-        let process = Process()
-        process.executableURL = ffmpeg
-        process.arguments = [
+        let arguments = [
             "-hide_banner", "-loglevel", "error", "-f", "dts", "-i", "pipe:0", "-c:a", "pcm_s32le", "-f", "wav",
             "-bitexact", "pipe:1",
         ]
-        let input = Pipe()
-        let output = Pipe()
-        let errors = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = errors
-        // A write to a pipe whose reader has exited must fail, not end this whole process with SIGPIPE.
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-        let said = CollectedOutput()
-        errors.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil } else { said.append(data) }
-        }
-        try process.run()
-        // The stream goes in on a thread of its own, while this one reads the audio, so that
-        // neither pipe can fill up and stop the other.
-        let writer = input.fileHandleForWriting
-        let written = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            try? writer.write(contentsOf: stream)
-            try? writer.close()
-            written.signal()
-        }
-        let wave = output.fileHandleForReading.readDataToEndOfFile()
-        written.wait()
-        process.waitUntilExit()
-        errors.fileHandleForReading.readabilityHandler = nil
-        said.append(errors.fileHandleForReading.readDataToEndOfFile())
-        guard process.terminationStatus == 0 else {
-            throw DTSError.ffmpegFailed(
-                status: process.terminationStatus, message: String(decoding: said.data, as: UTF8.self))
-        }
-        return try SurroundPCM(wave: wave)
-    }
-
-    /// What a program wrote to a pipe, collected from any thread.
-    private final class CollectedOutput: @unchecked Sendable {
-        private let lock = NSLock()
-        private var collected = Data()
-
-        func append(_ more: Data) {
-            lock.withLock { collected.append(more) }
-        }
-
-        var data: Data { lock.withLock { collected } }
+        let ended = try ExternalProgram.run(ffmpeg, arguments) { try $0.write(contentsOf: stream) }
+        guard ended.status == 0 else { throw DTSError.ffmpegFailed(status: ended.status, message: ended.message) }
+        return try SurroundPCM(wave: ended.output)
     }
 }
 

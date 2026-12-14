@@ -160,12 +160,6 @@ extension RipReport {
         }
     }
 
-    /// True if AccurateRip or CTDB proves the track.
-    private func eacVerified(_ track: Track) -> Bool {
-        ctdb.status == .verified || ctdb.status == .repaired || track.accurateRip == .accurate
-            || track.accurateRip == .otherPressings || (track.ctdbConfidence ?? 0) > 0
-    }
-
     private func eacTrack(_ track: Track, toc: TOC?, folder: URL) -> [String] {
         let indent = "     "
         var lines = [String(format: "Track %2d", track.number), ""]
@@ -204,7 +198,7 @@ extension RipReport {
             lines.append(indent + "Repaired \(track.repairedSamples) samples with CTDB's repair data")
         }
         lines.append(indent + eacAccurateRip(track))
-        lines.append(indent + (track.unresolvedSectors.isEmpty || eacVerified(track) ? "Copy OK" : "Copy finished"))
+        lines.append(indent + (track.unresolvedSectors.isEmpty || proves(track) ? "Copy OK" : "Copy finished"))
         lines.append("")
         return lines
     }
@@ -236,7 +230,7 @@ extension RipReport {
     }
 
     private var eacSummary: [String] {
-        let accurate = tracks.filter { $0.accurateRip == .accurate || $0.accurateRip == .otherPressings }.count
+        let accurate = tracks.filter(\.accurateRip.isMatch).count
         let notAccurate = tracks.filter { $0.accurateRip == .notAccurate }.count
         let absent = tracks.filter { $0.accurateRip == .notInDatabase || $0.accurateRip == .noChecksum }.count
         var lines = [String]()
@@ -263,9 +257,9 @@ extension RipReport {
         let withErrors = tracks.filter { !$0.unresolvedSectors.isEmpty }
         if withErrors.isEmpty {
             lines.append("No errors occurred")
-        } else if withErrors.allSatisfy({ $0.repairedSamples > 0 && eacVerified($0) }) {
+        } else if withErrors.allSatisfy({ $0.repairedSamples > 0 && proves($0) }) {
             lines.append("There were errors, corrected with CTDB's repair data")
-        } else if withErrors.allSatisfy(eacVerified) {
+        } else if withErrors.allSatisfy(proves) {
             lines.append("There were errors, but the tracks with them are verified")
         } else {
             lines.append("There were errors")

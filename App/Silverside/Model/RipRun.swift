@@ -643,10 +643,7 @@ final class RipRun {
     /// "All 6 tracks ripped accurately", or what is not right.
     static func headline(for report: RipReport) -> String {
         let total = report.tracks.count
-        let verified = report.tracks.filter { track in
-            track.accurateRip == .accurate || track.accurateRip == .otherPressings || (track.ctdbConfidence ?? 0) > 0
-                || report.ctdb.status == .verified || report.ctdb.status == .repaired
-        }.count
+        let verified = report.tracks.filter(report.proves).count
         if verified == total {
             return total == 1
                 ? "The track ripped accurately" : RipSet.all(total, "tracks", capitalized: true) + " ripped accurately"

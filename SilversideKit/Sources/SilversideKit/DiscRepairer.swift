@@ -586,30 +586,11 @@ extension RipReport.Track {
     public mutating func checkAccurateRip(
         in result: DiscRepairer.Result, trackAt index: Int, records: [AccurateRipRecord], readOffset: Int
     ) {
-        let samples = result.samples(ofTrack: index)
-        let edges = (isFirst: index == 0, isLast: index == result.trackStarts.count - 1)
-        let known = records.entries(forTrackAt: index)
-        let checksum = AccurateRipAccumulator.checksum(
-            of: samples[...], isFirstTrack: edges.isFirst, isLastTrack: edges.isLast)
-        accurateRipConfidence = nil
-        matchingOffsets = []
-        switch TrackRipper.verification(of: checksum, known: known) {
-        case .accurate(let v1, let v2):
-            accurateRip = .accurate
-            accurateRipConfidence = [v1, v2]
-            matchingOffsets = [readOffset]
-        case .notAccurate:
-            accurateRip = .notAccurate
-            if let shift = DiscRepairer.otherPressingShift(
-                of: result.audio, start: result.trackStarts[index], length: samples.count, edges: edges,
-                known: known)
-            {
-                accurateRip = .otherPressings
-                matchingOffsets = [readOffset + shift]
-            }
-        case .notChecked:
-            accurateRip = .unmatched(trackAt: index, records: records)
-        }
+        record(
+            .check(
+                result.samples(ofTrack: index), trackAt: index,
+                edges: (index == 0, index == result.trackStarts.count - 1), records: records, readOffset: readOffset,
+                disc: (result.audio, result.trackStarts[index])))
     }
 
     /// The AccurateRip result of a repaired track, for the log: "  AccurateRip: accurate (…)".

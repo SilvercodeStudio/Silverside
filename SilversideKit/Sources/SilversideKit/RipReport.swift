@@ -97,6 +97,10 @@ public struct RipReport: Codable, Equatable, Sendable {
             if records.isEmpty { return .notInDatabase }
             return records.entries(forTrackAt: index).isEmpty ? .noChecksum : .notAccurate
         }
+
+        /// True for a track that matches AccurateRip, at the rip's offset or at another
+        /// pressing's: it is free of errors.
+        public var isMatch: Bool { self == .accurate || self == .otherPressings }
     }
 
     public struct Track: Codable, Equatable, Sendable {
@@ -335,6 +339,8 @@ public struct RipReport: Codable, Equatable, Sendable {
         }
 
         public var status: Status
+        /// True if an entry matches the rip, as it was read or after a repair: it proves every track.
+        public var provesDisc: Bool { status == .verified || status == .repaired }
         /// The entry that verifies or repairs the rip.
         public var entry: Int?
         /// The entry's submissions.
@@ -895,17 +901,18 @@ public struct RipReport: Codable, Equatable, Sendable {
     }
 }
 
+extension RipReport.Track {
+    /// True if AccurateRip proves the track, or CTDB's CRC of the track alone does.
+    public var isProved: Bool { accurateRip.isMatch || (ctdbConfidence ?? 0) > 0 }
+}
+
 extension RipReport {
+    /// True if AccurateRip or CTDB proves the track: CTDB the whole disc, or either the track
+    /// alone. Every count of verified tracks uses this rule.
+    public func proves(_ track: Track) -> Bool { ctdb.provesDisc || track.isProved }
+
     /// True if AccurateRip or CTDB proves every track, and the reads of a hidden track agree.
-    /// `RippedDisc` uses the same rule for each track.
-    public var isVerified: Bool {
-        let wholeDisc = ctdb.status == .verified || ctdb.status == .repaired
-        let tracksVerified = tracks.allSatisfy {
-            wholeDisc || $0.accurateRip == .accurate || $0.accurateRip == .otherPressings
-                || ($0.ctdbConfidence ?? 0) > 0
-        }
-        return tracksVerified && hiddenTrack?.readsAgree != false
-    }
+    public var isVerified: Bool { tracks.allSatisfy(proves) && hiddenTrack?.readsAgree != false }
 }
 
 extension RipReport {
@@ -956,13 +963,7 @@ extension RipReport {
     }
 
     /// The tracks that AccurateRip and CTDB do not prove, by number.
-    public var unverifiedTracks: [Int] {
-        let wholeDisc = ctdb.status == .verified || ctdb.status == .repaired
-        return tracks.filter {
-            !(wholeDisc || $0.accurateRip == .accurate || $0.accurateRip == .otherPressings
-                || ($0.ctdbConfidence ?? 0) > 0)
-        }.map(\.number)
-    }
+    public var unverifiedTracks: [Int] { tracks.filter { !proves($0) }.map(\.number) }
 }
 
 extension RipReport {

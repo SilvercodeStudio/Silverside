@@ -198,24 +198,14 @@ public enum MusicApp {
 
     /// Runs a script with `osascript`, and returns what it printed.
     private static func run(_ script: String, _ arguments: [String]) throws -> String {
-        let process = Process()
-        process.executableURL = URL(filePath: "/usr/bin/osascript")
-        process.arguments = ["-e", script] + arguments
-        let output = Pipe()
-        let errors = Pipe()
-        process.standardOutput = output
-        process.standardError = errors
-        try process.run()
-        let outputData = output.fileHandleForReading.readDataToEndOfFile()
-        let errorData = errors.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let message = String(decoding: errorData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard process.terminationStatus == 0 else {
+        let ended = try ExternalProgram.run(URL(filePath: "/usr/bin/osascript"), ["-e", script] + arguments)
+        let message = ended.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ended.status == 0 else {
             // errAEEventNotPermitted: the user said no, or has not been asked in this context.
             if message.contains("-1743") { throw MusicAppError.notAllowed }
             throw MusicAppError.failed(message)
         }
-        return String(decoding: outputData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(decoding: ended.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

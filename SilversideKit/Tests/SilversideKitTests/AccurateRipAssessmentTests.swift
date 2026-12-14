@@ -78,9 +78,10 @@ struct AccurateRipAssessmentTests {
     /// or CTDB's entry for the whole disc.
     @Test func provesATrackByEitherDatabase() throws {
         let (toc, _) = try makeDisc(trackSectors: [800, 900])
-        func track(_ status: RipReport.AccurateRipStatus, ctdb: Int? = nil) -> RipReport.Track {
+        func track(_ status: RipReport.AccurateRipStatus, ctdb: Int? = nil, number: Int = 1) -> RipReport.Track {
             var track = RipReport.Track(
-                number: 1, file: "Track 01.wav", startLBA: 0, sectors: 800, preEmphasis: false, accurateRip: status)
+                number: number, file: "Track 0\(number).wav", startLBA: 0, sectors: 800, preEmphasis: false,
+                accurateRip: status)
             track.ctdbConfidence = ctdb
             return track
         }
@@ -91,10 +92,10 @@ struct AccurateRipAssessmentTests {
 
         let drive = RipReport.Drive(vendor: "V", product: "P", revision: "1", readOffset: 6, offsetSource: "test")
         var report = RipReport(
-            drive: drive, secure: true, toc: toc, tracks: [track(.accurate), track(.notAccurate)],
+            drive: drive, secure: true, toc: toc, tracks: [track(.accurate), track(.notAccurate, number: 2)],
             ctdb: .init(status: .notVerified))
         #expect(report.proves(report.tracks[0]) && !report.proves(report.tracks[1]))
-        #expect(!report.isVerified && report.unverifiedTracks == [1])
+        #expect(!report.isVerified && report.unverifiedTracks == [2])
         for status in [RipReport.CTDBResult.Status.verified, .repaired] {
             report.ctdb = .init(status: status)
             #expect(report.ctdb.provesDisc && report.proves(report.tracks[1]) && report.isVerified)

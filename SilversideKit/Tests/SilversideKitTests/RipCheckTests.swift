@@ -38,6 +38,45 @@ struct RipCheckTests {
         #expect(RippedDisc.isVerified(try RippedDisc(folder: ripped.folder)))
     }
 
+    /// Check Again writes its results where the report is, and keeps every key it does not
+    /// set: in a rip's disc.json, and under "ripReport" in an archive manifest.
+    @Test func savesItsResultsWhereTheReportIs() async throws {
+        let (toc, samples) = try makeDisc(trackSectors: [800, 900])
+        let (ripped, _, _, root) = try await DiscRipTests().rip(web: FakeWeb())
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = ripped.folder.appending(path: "disc.json")
+        func object() throws -> [String: Any] {
+            try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        }
+        func checkAgain(_ web: FakeWeb, cache: String) async throws -> RipCheck.Result {
+            var check = RipCheck(reportAt: file)
+            check.webClient = await web.client(in: root.appending(path: cache))
+            return try await check.run()
+        }
+
+        // The rip's own file, and databases that still lack the disc: only the time changes.
+        try ReportDocument.change(at: file) { $0.root["laterVersion"] = "kept" }
+        _ = try await checkAgain(FakeWeb(), cache: "first cache")
+        let plain = try object()
+        #expect(plain["checkedAgain"] != nil && plain["laterVersion"] as? String == "kept")
+        #expect(plain["ripReport"] == nil)
+
+        // The same report in a manifest, and databases that have the disc now.
+        let manifest: [String: Any] = ["archive": "kept", "toc": toc.ctdbTOCString, "ripReport": plain]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: file)
+        let result = try await checkAgain(DiscRipTests.web(toc: toc, samples: samples), cache: "second cache")
+        #expect(result.changed && result.after.isVerified)
+        let saved = try object()
+        let nested = try #require(saved["ripReport"] as? [String: Any])
+        #expect((nested["ctdb"] as? [String: Any])?["status"] as? String == "verified")
+        #expect(
+            (nested["tracks"] as? [[String: Any]])?.map { $0["accurateRip"] as? String } == ["accurate", "accurate"])
+        #expect(nested["checkedAgain"] != nil && nested["laterVersion"] as? String == "kept")
+        // The manifest's own keys stay, and nothing of the report is beside them.
+        #expect(saved["archive"] as? String == "kept" && saved.keys.sorted() == ["archive", "ripReport", "toc"])
+        #expect(try RipReport.read(from: file).isVerified)
+    }
+
     /// A match is kept when a later lookup finds less, as when a database cannot be reached.
     @Test func keepsAMatchWhenTheLookupFindsLess() async throws {
         let (toc, samples) = try makeDisc(trackSectors: [800, 900])

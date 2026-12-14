@@ -10,6 +10,8 @@ command-line tool.
 - The app looks through the rips folder and the library once at a time. Work
   on many rips, such as Check Again, used to start a new look after each rip
   while the others still ran, which was slow with a library on a NAS.
+- A question that a rip asks just as you click Stop is no longer shown. It
+  used to wait for an answer that the stopped rip did not use.
 
 ### Fixed
 

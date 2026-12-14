@@ -1,7 +1,7 @@
 import Foundation
 
-/// An external program, found and run to its end: `lame`, `ffmpeg`, `osascript`. The player's
-/// DTS decode streams through its own pipes instead (the app's `DTSPlayback`).
+/// Finds an external program and runs it to its end: `lame`, `ffmpeg`, `osascript`. The
+/// player's DTS decode streams through its own pipes instead (the app's `DTSPlayback`).
 enum ExternalProgram {
     /// What a program left when it ended.
     struct Result {

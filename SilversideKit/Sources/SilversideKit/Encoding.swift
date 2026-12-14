@@ -734,8 +734,9 @@ public struct DiscEncoder: Sendable {
 
     /// What an encoding puts in the album folder beside the tracks' files: the data tracks'
     /// images, the tracks' CD+G graphics, and the videos made beside the rip. `plannedFiles`
-    /// lists them and `encodeWithRecord` places them, both from `sidecars(of:in:)`, so the
-    /// files a caller asked about are the files written.
+    /// lists them and `encodeWithRecord` places them, both from `sidecars(of:in:)`, so no file
+    /// is written that a caller was not asked about. Fewer can be: graphics go only with the
+    /// tracks encoded, and the videos only when graphics went.
     private struct Sidecars {
         var dataTracks: [(track: RipReport.DataTrack, source: URL, target: URL, base: String)]
         var graphics: [(track: Int, source: URL, target: URL)]

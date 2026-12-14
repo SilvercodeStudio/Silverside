@@ -17,7 +17,7 @@ struct ReportDocument {
         try self.init(data: Data(contentsOf: url))
     }
 
-    /// The file's data, read already. JSON that is not an object has no keys.
+    /// A file from its data. JSON that is not an object has no keys.
     init(data: Data) throws {
         root = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
     }

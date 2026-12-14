@@ -9,7 +9,7 @@ verified rips of audio CDs, inspired by Exact Audio Copy (EAC) for
 Windows but with a modern Mac interface. It extracts the audio from CDs into
 a folder of your choice in a highly accurate manner with an extraction
 report, and can optionally encode the tracks into your preferred format
-such as FLAC, Apple Lossless, AAC, WAV, or (with a helper app) MP3, as well
+such as FLAC, Apple Lossless, AAC, WAV, or (with a helper program) MP3, as well
 as tag the tracks with accurate metadata (song titles, composers, and so on).
 
 My goal for Silverside is to be the best CD ripping app available, whether
@@ -68,7 +68,7 @@ No Mac that runs macOS 15 came with a built-in optical drive, so in
 practice the drive must be external: USB, Thunderbolt, or a SATA drive
 in an enclosure.
 
-Encoding to MP3 requires an [external CLI encoder app](#encoding-to-mp3)
+Encoding to MP3 requires an [external CLI encoder](#encoding-to-mp3)
 to be installed. All other supported formats are handled natively.
 
 ### Why it is not in the Mac App Store
@@ -272,9 +272,10 @@ later, such as from `brew install python`; the one with Xcode is too old.
 The app from `make install-app` has the command-line tool inside it, as the
 released app does: Silverside › Install Command Line Tool… links it. A Debug
 build run from Xcode does not have it. Open `Silverside.xcworkspace` in Xcode
-to work on the app, the engine, and the command-line tool together. At its
-first launch, the app asks what a rip should become (Apple Lossless, FLAC,
-AAC, or MP3).
+to work on the app, the engine, and the command-line tool together.
+
+At its first launch, the app asks what a rip should become (Apple Lossless,
+FLAC, AAC, or MP3).
 
 ## The command-line tool
 

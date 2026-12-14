@@ -51,4 +51,19 @@ import Testing
         #expect(asker.answer(7))
         #expect(await second.value == 7)
     }
+
+    /// Stop answers the question that waits, and a question that comes after it (the rip
+    /// asked before it heard of the stop) is answered at once and never shown.
+    @Test func noQuestionIsShownAfterStop() async {
+        let asker = Asker()
+        let waiting = await asker.asking("Replace the files?")
+        asker.pending.stopAsking()
+        #expect(await waiting.value == -1 && asker.pending.question == nil)
+
+        var shown: Bool?
+        let late = await withCheckedContinuation { shown = asker.pending.ask("Decode HDCD?", $0) }
+        #expect(late == -1 && shown == false && asker.pending.question == nil)
+        // Nothing waits, so an answer does nothing.
+        #expect(!asker.answer(1))
+    }
 }

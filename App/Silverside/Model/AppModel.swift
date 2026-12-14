@@ -1043,14 +1043,9 @@ final class AppModel {
 
     /// True after the first look through the rips folder and the library.
     @ObservationIgnored private var hasScannedRips = false
-    /// True while a scan runs. There is one at a time: a library on a NAS takes seconds to
-    /// list, and work on many rips asks for the lists after each.
-    @ObservationIgnored private var isScanning = false
-    /// True if the lists were asked for while a scan ran, which may have missed the change:
-    /// another scan follows it.
-    @ObservationIgnored private var scansAgain = false
-    /// What to do after the next scan that starts.
-    @ObservationIgnored private var afterNextScan: [@MainActor () -> Void] = []
+    /// The scans, one at a time: a library on a NAS takes seconds to list, and work on many
+    /// rips asks for the lists after each.
+    @ObservationIgnored private var scans = OneAtATime<@MainActor () -> Void>()
 
     /// Looks through the rips folder and the library again. The first time, the history's rips
     /// show at once, since a library on a NAS can take some seconds to list. `completion` runs
@@ -1065,15 +1060,11 @@ final class AppModel {
                 return
             }
         #endif
-        if let completion { afterNextScan.append(completion) }
-        if isScanning { scansAgain = true } else { scanRips() }
+        if scans.request(then: completion) { scanRips() }
     }
 
     private func scanRips() {
-        isScanning = true
-        scansAgain = false
-        let completions = afterNextScan
-        afterNextScan = []
+        let completions = scans.begin()
         let (folder, library, history) = (settings.ripsURL, settings.libraryURL, history)
         startWork(priority: .utility) { [self] in
             if !hasScannedRips {
@@ -1088,8 +1079,7 @@ final class AppModel {
                 }.value)
             hasScannedRips = true
             for completion in completions { completion() }
-            isScanning = false
-            if scansAgain { scanRips() }
+            if scans.end() { scanRips() }
         }
     }
 

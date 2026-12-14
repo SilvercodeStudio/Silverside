@@ -177,9 +177,10 @@ final class LibraryRun: Identifiable {
             case .library(let toEncode, let update, let cover, let discCovers):
                 bringUpToDate(update, encode: toEncode, cover: cover, discCovers: discCovers)
                 encode(toEncode)
-            case .hdcd(let decode): decodeHDCD(decode)
-            case .dts(let decode): decodeDTS(decode)
-            case .music(let rip): addToMusic(rip)
+            // Stop can come before this thread starts: then nothing is decoded or added.
+            case .hdcd(let decode): if !stop.isStopped { decodeHDCD(decode) }
+            case .dts(let decode): if !stop.isStopped { decodeDTS(decode) }
+            case .music(let rip): if !stop.isStopped { addToMusic(rip) }
             case .release(let change, let leaving, let update):
                 // A disc that could not leave keeps its place, so the disc that was to take it does not.
                 if let first = leave(leaving).first {

@@ -203,7 +203,7 @@ private struct AcknowledgmentsSheet: View {
         ),
         (
             "Apple's AudioToolbox",
-            "encodes FLAC, ALAC, and AAC."
+            "encodes FLAC, Apple Lossless, and AAC."
         ),
         (
             "[FFmpeg](https://ffmpeg.org)'s HDCD decoder",

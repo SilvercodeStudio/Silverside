@@ -189,7 +189,9 @@ extension InfoSection {
     }
 
     /// A track of an earlier rip, from its report, and the tags of its encoded file if there is one.
-    static func track(_ track: RipReport.Track, report: RipReport, title: String?, file: URL?) -> [InfoSection] {
+    static func track(
+        _ track: RipReport.Track, report: RipReport, title: String?, genre: String?, file: URL?
+    ) -> [InfoSection] {
         var rows = [InfoRow(label: "Title", value: title ?? track.file)]
         let toc = try? TOC(ctdbTOCString: report.toc)
         let medium = toc.flatMap { report.release?.medium(for: $0) }
@@ -199,7 +201,7 @@ extension InfoSection {
         }
         if let artist = named?.artist ?? report.release?.artist { rows.append(.init(label: "Artist", value: artist)) }
         rows += credits(composers: named?.composers ?? [], lyricists: named?.lyricists ?? [])
-        if let genre = report.release?.genre { rows.append(.init(label: "Genre", value: genre)) }
+        if let genre { rows.append(.init(label: "Genre", value: genre)) }
         rows.append(.init(label: "Length", value: Format.duration(sectors: track.sectors)))
         if let isrc = track.isrc { rows.append(.init(label: "ISRC", value: isrc)) }
         if let id = named?.recordingID { rows.append(.init(label: "Recording", value: id)) }

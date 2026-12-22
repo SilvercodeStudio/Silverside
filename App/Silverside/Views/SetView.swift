@@ -24,6 +24,7 @@ struct SetView: View {
     @State private var album = ""
     @State private var albumArtist = ""
     @State private var date = ""
+    @State private var genre = ""
     /// The name field being edited: a name is kept when it is left, as when Return is pressed.
     @FocusState private var focusedField: String?
     /// The set whose names the fields hold.
@@ -246,8 +247,23 @@ struct SetView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 16) {
                     field("Album", text: $album, prompt: release?.title ?? ripSet.title)
+                    field("Date", text: $date, prompt: release?.date ?? "").frame(width: 180)
+                }
+                HStack(alignment: .top, spacing: 16) {
                     field("Album Artist", text: $albumArtist, prompt: release?.artist ?? ripSet.artist)
-                    field("Date", text: $date, prompt: release?.date ?? "").frame(width: 140)
+                    HStack(alignment: .bottom, spacing: 4) {
+                        field("Genre", text: $genre, prompt: release?.genre ?? "")
+                            .onChange(of: genre) {
+                                genre = String(genre.prefix(GenreSuggestions.maximumLength))
+                            }
+                        GenreMenu(genres: GenreSuggestions(release: release, used: model.usedGenres)) {
+                            genre = $0
+                            saveFields()
+                        }
+                        .padding(.bottom, 6)
+                    }
+                    .frame(width: 180)
+                    .help(ResultsView.genreHelp)
                 }
                 Text(
                     "The names are the set's: every disc takes them. A change is kept when you press Return or leave the field; Update the Library writes it into the encoded files."
@@ -260,7 +276,6 @@ struct SetView: View {
                             : "\(ripSet.discs.count) of \(ripSet.discCount) discs ripped",
                         tone: ripSet.isComplete ? .good : .neutral, systemImage: "square.stack")
                     if let release, let label = release.labels.compactMap(\.name).first { Chip(text: label) }
-                    if let genre = release?.genre { Chip(text: genre, systemImage: "music.note.list") }
                     if !edits.isEmpty { Chip(text: "Edited", tone: .warning, systemImage: "pencil") }
                 }
                 // A complete set's chip says it all; an unfinished one's line gives the details.
@@ -432,6 +447,7 @@ struct SetView: View {
         album = edits.album ?? ""
         albumArtist = edits.albumArtist ?? ""
         date = edits.date ?? ""
+        genre = edits.genre ?? ""
     }
 
     private func saveFields() {
@@ -446,6 +462,7 @@ struct SetView: View {
         edits.album = value(album, original: release?.title)
         edits.albumArtist = value(MusicBrainzRelease.albumArtist(typed: albumArtist), original: release?.artist)
         edits.date = value(date, original: release?.date)
+        edits.genre = value(GenreSuggestions.genre(typed: genre), original: release?.genre)
         guard edits != before else { return }
         do {
             try ReleaseEditsStore().remember(edits, forReleaseID: ripSet.releaseID)

@@ -145,6 +145,9 @@ public struct MusicBrainzRelease: Codable, Equatable, Sendable {
     /// The genre with the most votes in MusicBrainz, from the release group, else the release:
     /// "Rock", "Jazz". Nil when there are no votes, and in releases saved before Silverside kept it.
     public var genre: String?
+    /// Every genre that MusicBrainz has for the release group and the release, `genre` first,
+    /// then by votes. Nil in releases saved before Silverside kept them.
+    public var genres: [String]?
 
     public var artist: String { Self.joined(artistCredit) }
 
@@ -281,6 +284,17 @@ extension MusicBrainzRelease {
             return best.name.capitalized
         }
         return nil
+    }
+
+    /// The genres in the lists, each once: `topGenre`, then the others by votes, and "Non-Music" last.
+    static func allGenres(_ lists: [[(name: String, count: Int)]?]) -> [String] {
+        var votes = [String: Int]()
+        for genre in lists.compactMap({ $0 }).joined() {
+            votes[genre.name.capitalized] = max(votes[genre.name.capitalized] ?? 0, genre.count)
+        }
+        let top = topGenre(lists)
+        func rank(_ name: String) -> Int { name == top ? 0 : name == "Non-Music" ? 2 : 1 }
+        return votes.sorted { (rank($0.key), -$0.value, $0.key) < (rank($1.key), -$1.value, $1.key) }.map(\.key)
     }
 }
 
@@ -617,6 +631,7 @@ private struct RawRelease: Decodable {
                 length: track.length, artistCredit: track.artistCredit.map { $0.map(\.credit) } ?? releaseCredit,
                 recordingID: track.recording?.id, composers: writers.composers, lyricists: writers.lyricists)
         }
+        let genreLists = [releaseGroup?.genres, genres].map { $0?.map { (name: $0.name, count: $0.count ?? 0) } }
         return MusicBrainzRelease(
             id: id, title: title, artistCredit: releaseCredit, date: date.flatMap { $0.isEmpty ? nil : $0 },
             country: country, status: status, barcode: barcode,
@@ -634,8 +649,7 @@ private struct RawRelease: Decodable {
                     tracks: Self.audioTracks((medium.tracks ?? []).map(track)), hiddenTrack: medium.pregap.map(track))
             },
             hasFrontCover: coverArtArchive?.front ?? false, artworkCount: coverArtArchive?.count,
-            genre: MusicBrainzRelease.topGenre(
-                [releaseGroup?.genres, genres].map { $0?.map { (name: $0.name, count: $0.count ?? 0) } }))
+            genre: MusicBrainzRelease.topGenre(genreLists), genres: MusicBrainzRelease.allGenres(genreLists))
     }
 
     /// The tracks with audio. On a Mixed Mode CD, the data track is track 1, and the disc ID

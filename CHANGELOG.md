@@ -5,6 +5,20 @@ command-line tool.
 
 ## 0.9.12 (not released yet)
 
+Adds custom genres and fixes for assigning track artists.
+
+### Added
+
+- **Custom genres:** the header has a Genre field, before a rip and
+  after it, and a set's view has one for all its discs. Type any genre, or
+  choose one from its menu: the album's genres in MusicBrainz, those of your
+  earlier rips, and common ones. An earlier rip's encoded files get the new
+  genre; a set's get it with Update the Library. Clear the field to go back
+  to MusicBrainz's genre. In the command-line tool, it is
+  `silverside metadata --set genre=Jazz`.
+- A disc that MusicBrainz does not know gets the genre in its CD-Text, if it
+  has one.
+
 ### Changed
 
 - The app looks through the rips folder and the library once at a time. Work

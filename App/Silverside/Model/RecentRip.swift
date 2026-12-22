@@ -83,6 +83,8 @@ nonisolated struct RecentRip: Identifiable, Sendable {
         return "\(album) (Disc \(position))"
     }
     var artist: String { names.albumArtist ?? report.release?.artist ?? "" }
+    /// The album's genre: the user's, else MusicBrainz's.
+    var genre: String? { names.genre ?? report.release?.genre }
     var isVerified: Bool { report.isVerified }
     /// Where the rip is: its folder with the audio, or the library with its encoded files.
     var location: String {

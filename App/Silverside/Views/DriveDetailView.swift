@@ -375,6 +375,14 @@ struct AlbumHeader: View {
                         shown: disc.artist(from: source).isEmpty ? "—" : disc.artist(from: source), editable: editable,
                         field: .albumArtist, pending: slot.pendingNames,
                         isCompilation: disc.shownRelease?.isCompilation == true)
+                    EditableField(
+                        label: "Genre", text: field(\.genre, original: disc.baseRelease?.genre),
+                        shown: disc.shownRelease?.genre ?? "—", prompt: disc.baseRelease?.genre, editable: editable,
+                        field: .genre, pending: slot.pendingNames,
+                        genres: GenreSuggestions(release: disc.baseRelease, used: model.usedGenres)
+                    )
+                    .frame(width: 180)
+                    .help(ResultsView.genreHelp)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Tracks").font(.caption).foregroundStyle(.secondary)
                         Text("\(disc.toc.audioTracks.count) · \(Format.duration(sectors: disc.totalSectors))")
@@ -416,10 +424,6 @@ struct AlbumHeader: View {
                                 )
                         }
                         if let label = disc.labelText { Chip(text: label) }
-                        if let genre = disc.shownRelease?.genre {
-                            Chip(text: genre, systemImage: "music.note.list")
-                                .help("The genre with the most votes in MusicBrainz. It goes into the files' tags.")
-                        }
                         if let discLabel = disc.discLabel { Chip(text: discLabel, help: disc.discLabelHelp) }
                         earlierRipChip
                         earlierCopiesChip
@@ -613,6 +617,7 @@ struct AlbumHeader: View {
             set: { text in
                 var trimmed = text.trimmingCharacters(in: .whitespaces)
                 if key == \MetadataEdits.albumArtist { trimmed = MusicBrainzRelease.albumArtist(typed: trimmed) }
+                if key == \MetadataEdits.genre, trimmed != original { trimmed = GenreSuggestions.genre(typed: trimmed) }
                 slot.disc?.edits[keyPath: key] = trimmed.isEmpty || trimmed == original ? nil : trimmed
             })
     }
@@ -776,7 +781,7 @@ struct AlbumHeader: View {
 
 /// A name field: the album's, or a track's, for its focus and for Tab.
 enum NameField: Hashable {
-    case album, albumArtist, date
+    case album, albumArtist, date, genre
     case title(Int)
     case artist(Int)
 
@@ -799,6 +804,7 @@ enum NameField: Hashable {
         case .album: "Album"
         case .albumArtist: "Album Artist"
         case .date: "Date"
+        case .genre: "Genre"
         case .title(let number): "Title of track \(number)"
         case .artist(let number): "Artist of track \(number)"
         }
@@ -834,6 +840,8 @@ struct NameTextField: View {
     var pending: PendingNames?
     /// The name VoiceOver gives the field; nil for the field's own (`NameField.name`).
     var accessibilityName: String?
+    /// For the genre's field: the genres its menu offers.
+    var genres: GenreSuggestions?
     var commit: (String) -> Void
     /// The text as typed; nil shows `value`. It stays after it is accepted, until `value`
     /// changes with it: cleared at once, the field showed the old value for a moment, and the
@@ -843,6 +851,23 @@ struct NameTextField: View {
     @State private var isAccepted = false
 
     var body: some View {
+        if let genres {
+            HStack(spacing: 4) {
+                textField.onChange(of: draft) {
+                    if let typed = draft, typed.count > GenreSuggestions.maximumLength {
+                        let cut = String(typed.prefix(GenreSuggestions.maximumLength))
+                        draft = cut
+                        pending?.set(field) { commit(cut) }
+                    }
+                }
+                GenreMenu(genres: genres, choose: choose)
+            }
+        } else {
+            textField
+        }
+    }
+
+    private var textField: some View {
         let text = Binding(
             get: { draft ?? value },
             set: { typed in
@@ -851,7 +876,7 @@ struct NameTextField: View {
                 isAccepted = false
                 pending?.set(field) { commit(typed) }
             })
-        TextField("", text: text, prompt: prompt.map { Text($0) })
+        return TextField("", text: text, prompt: prompt.map { Text($0) })
             .textFieldStyle(.plain)
             .accessibilityLabel(accessibilityName ?? field.name)
             .focused(focus, equals: field)
@@ -870,6 +895,18 @@ struct NameTextField: View {
             .modifier(TabsThroughTracks(field: field, order: tabOrder, focus: focus, accept: accept))
     }
 
+    /// Takes a name from the menu, in place of what was typed.
+    private func choose(_ name: String) {
+        pending?.set(field, accept: nil)
+        if name == value {
+            draft = nil
+        } else {
+            draft = name
+            isAccepted = true
+            commit(name)
+        }
+    }
+
     private func accept() {
         guard let typed = draft, !isAccepted else { return }
         pending?.set(field, accept: nil)
@@ -878,6 +915,35 @@ struct NameTextField: View {
         } else {
             isAccepted = true
             commit(typed)
+        }
+    }
+}
+
+/// The genres to choose from, beside a field where any genre can be typed.
+struct GenreMenu: View {
+    var genres: GenreSuggestions
+    var choose: (String) -> Void
+
+    var body: some View {
+        Menu {
+            section("This Album", genres.release)
+            section("In Your Library", genres.used)
+            section("Common", genres.common)
+        } label: {
+            Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Choose a genre")
+    }
+
+    @ViewBuilder private func section(_ title: String, _ names: [String]) -> some View {
+        if !names.isEmpty {
+            Section(title) {
+                ForEach(names, id: \.self) { name in Button(name) { choose(name) } }
+            }
         }
     }
 }
@@ -922,6 +988,8 @@ struct EditableField: View {
     var pending: PendingNames?
     /// True when the album artist is Various Artists: the field says that the album is a compilation.
     var isCompilation = false
+    /// For the genre's field: the genres its menu offers.
+    var genres: GenreSuggestions?
     @FocusState private var ownFocus: NameField?
 
     var body: some View {
@@ -932,7 +1000,7 @@ struct EditableField: View {
                 if editable {
                     NameTextField(
                         value: text, prompt: prompt, field: field, focus: focus ?? $ownFocus, pending: pending,
-                        accessibilityName: label
+                        accessibilityName: label, genres: genres
                     ) { text = $0 }
                 } else {
                     Text(shown).lineLimit(1)

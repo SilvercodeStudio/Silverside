@@ -56,6 +56,7 @@ struct ResultsView: View {
     @State private var albumText = ""
     @State private var albumArtistText = ""
     @State private var dateText = ""
+    @State private var genreText = ""
     /// The name field being edited. Leaving one saves the names, as Return does.
     @FocusState private var focusedName: NameField?
     /// Tracks whose artist field shows, though they have no artist of their own.
@@ -418,6 +419,7 @@ struct ResultsView: View {
         albumText = shown?.title ?? ""
         albumArtistText = shown?.artist ?? ""
         dateText = shown?.date ?? ""
+        genreText = shown?.genre ?? ""
     }
 
     /// Keeps the album's names as typed: the release's own value, or an empty one, clears the
@@ -441,10 +443,13 @@ struct ResultsView: View {
         keep(albumText, \.album, original: release.title)
         keep(MusicBrainzRelease.albumArtist(typed: albumArtistText), \.albumArtist, original: release.artist)
         keep(dateText, \.date, original: release.date)
+        keep(
+            genreText == release.genre ? genreText : GenreSuggestions.genre(typed: genreText), \.genre,
+            original: release.genre)
         loadAlbumFields()
     }
 
-    /// The album, its artist, and its date, for a rip that is not one disc of a set: a set's
+    /// The album, its artist, its date, and its genre, for a rip that is not one disc of a set: a set's
     /// names are edited in its own view, so a disc of a set shows its own title, if it has one.
     @ViewBuilder private var albumFields: some View {
         if let release = report.release, model.set(for: release) != nil {
@@ -453,23 +458,38 @@ struct ResultsView: View {
                     .help("The disc's own title in MusicBrainz. The set's names are edited in the set's view.")
             }
         } else if let release = report.release {
-            HStack(alignment: .top, spacing: 12) {
-                EditableField(
-                    label: "Album", text: accepting($albumText), shown: shownRelease?.title ?? release.title,
-                    editable: canEditNames, focus: $focusedName, field: .album)
-                EditableField(
-                    label: "Album Artist", text: accepting($albumArtistText),
-                    shown: shownRelease?.artist ?? release.artist,
-                    editable: canEditNames, focus: $focusedName, field: .albumArtist,
-                    isCompilation: shownRelease?.isCompilation == true)
-                EditableField(
-                    label: "Date", text: accepting($dateText), shown: shownRelease?.date ?? release.date ?? "",
-                    editable: canEditNames, focus: $focusedName, field: .date
-                )
-                .frame(width: 140)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 12) {
+                    EditableField(
+                        label: "Album", text: accepting($albumText), shown: shownRelease?.title ?? release.title,
+                        editable: canEditNames, focus: $focusedName, field: .album)
+                    EditableField(
+                        label: "Date", text: accepting($dateText), shown: shownRelease?.date ?? release.date ?? "",
+                        editable: canEditNames, focus: $focusedName, field: .date
+                    )
+                    .frame(width: 180)
+                }
+                HStack(alignment: .top, spacing: 12) {
+                    EditableField(
+                        label: "Album Artist", text: accepting($albumArtistText),
+                        shown: shownRelease?.artist ?? release.artist,
+                        editable: canEditNames, focus: $focusedName, field: .albumArtist,
+                        isCompilation: shownRelease?.isCompilation == true)
+                    EditableField(
+                        label: "Genre", text: accepting($genreText), shown: shownRelease?.genre ?? "—",
+                        prompt: release.genre, editable: canEditNames, focus: $focusedName, field: .genre,
+                        genres: GenreSuggestions(release: release, used: model.usedGenres)
+                    )
+                    .frame(width: 180)
+                    .help(Self.genreHelp)
+                }
             }
         }
     }
+
+    static let genreHelp =
+        "The album's genre, for the files' tags. Type one, or choose one from the menu. Empty, it is "
+        + "the genre with the most votes in MusicBrainz."
 
     /// A disc of a set, with its own title in MusicBrainz: "Disc 1 of 10", "ZZ Top's First Album".
     private var discTitle: (label: String, title: String)? {
@@ -769,7 +789,9 @@ struct ResultsView: View {
         TableColumn("") { track in
             if track.number > 0 {
                 InfoButton(help: "Track info, and the tags of its encoded file", debugID: "track\(track.number)") {
-                    InfoSection.track(track, report: report, title: titles[track.number], file: audioURL(of: track))
+                    InfoSection.track(
+                        track, report: report, title: titles[track.number], genre: shownRelease?.genre,
+                        file: audioURL(of: track))
                 }
             }
         }

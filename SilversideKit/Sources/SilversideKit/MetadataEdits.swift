@@ -1,7 +1,7 @@
 import Foundation
 
 /// Changes to a release's names, kept apart from what MusicBrainz said: the album, its
-/// artist and date, and each track's title and artist, by track number on the disc.
+/// artist, date, and genre, and each track's title and artist, by track number on the disc.
 /// A rip keeps its edits in `disc.json` ("edits"), and the album-level edits are kept by
 /// release ID (`ReleaseEditsStore`), so the other discs of a set get them too. The
 /// encoder, the CUE sheet, and the names all use the release with the edits applied.
@@ -22,23 +22,29 @@ public struct MetadataEdits: Equatable, Sendable {
     public var albumArtist: String?
     /// "1977", "1977-05", or "1977-05-08".
     public var date: String?
+    /// The album's genre: every disc and track of the release has it.
+    public var genre: String?
     /// By track number on this disc.
     public var tracks: [Int: Track] = [:]
 
-    public init(album: String? = nil, albumArtist: String? = nil, date: String? = nil, tracks: [Int: Track] = [:]) {
+    public init(
+        album: String? = nil, albumArtist: String? = nil, date: String? = nil, genre: String? = nil,
+        tracks: [Int: Track] = [:]
+    ) {
         self.album = album
         self.albumArtist = albumArtist
         self.date = date
+        self.genre = genre
         self.tracks = tracks
     }
 
     public var isEmpty: Bool {
-        album == nil && albumArtist == nil && date == nil && tracks.values.allSatisfy(\.isEmpty)
+        album == nil && albumArtist == nil && date == nil && genre == nil && tracks.values.allSatisfy(\.isEmpty)
     }
 
     /// The edits that apply to every disc of the release: no track edits.
     public var albumLevel: MetadataEdits {
-        MetadataEdits(album: album, albumArtist: albumArtist, date: date)
+        MetadataEdits(album: album, albumArtist: albumArtist, date: date, genre: genre)
     }
 
     /// The edits of this disc's tracks only: no album edits.
@@ -50,6 +56,7 @@ public struct MetadataEdits: Equatable, Sendable {
         if let album = other.album { result.album = album }
         if let albumArtist = other.albumArtist { result.albumArtist = albumArtist }
         if let date = other.date { result.date = date }
+        if let genre = other.genre { result.genre = genre }
         for (number, track) in other.tracks {
             var merged = result.tracks[number] ?? Track()
             if let title = track.title { merged.title = title }
@@ -66,6 +73,7 @@ public struct MetadataEdits: Equatable, Sendable {
         if after.album != before.album { album = after.album }
         if after.albumArtist != before.albumArtist { albumArtist = after.albumArtist }
         if after.date != before.date { date = after.date }
+        if after.genre != before.genre { genre = after.genre }
         for number in Set(before.tracks.keys).union(after.tracks.keys)
         where before.tracks[number] != after.tracks[number] {
             tracks[number] = after.tracks[number]
@@ -85,14 +93,15 @@ public struct MetadataEdits: Equatable, Sendable {
         tracks[number] = track.isEmpty ? nil : track
     }
 
-    /// The release with the edits applied: the album's title, artist, and date, and the
-    /// tracks of the medium that holds the disc with `toc`. An edited artist is a plain
+    /// The release with the edits applied: the album's title, artist, date, and genre, and
+    /// the tracks of the medium that holds the disc with `toc`. An edited artist is a plain
     /// credit, with no MusicBrainz artist ID, because the name may be another artist's.
     public func applied(to release: MusicBrainzRelease, toc: TOC) -> MusicBrainzRelease {
         var edited = release
         if let album { edited.title = album }
         if let albumArtist { edited.artistCredit = [.init(name: MusicBrainzRelease.albumArtist(typed: albumArtist))] }
         if let date { edited.date = date }
+        if let genre { edited.genre = genre }
         // A release Silverside made credits each track to its placeholder album artist ("Unknown
         // Artist"), so a track with no artist of its own takes the album artist as typed.
         let followsAlbum = release.isManual && albumArtist != nil
@@ -115,8 +124,10 @@ public struct MetadataEdits: Equatable, Sendable {
     /// The edits that give `release` the names that `named` has for the disc with `toc`: the
     /// album's title, artist, and date, and each track's title and artist, where they differ.
     /// For a disc that leaves a custom set, so that it keeps every name it had there.
-    public init(keeping named: MusicBrainzRelease, on release: MusicBrainzRelease, toc: TOC) {
-        self.init()
+    /// `genre` is the genre the user gave the album, if any: the one in `named` can be
+    /// MusicBrainz's for a release that is not the disc's.
+    public init(keeping named: MusicBrainzRelease, genre: String?, on release: MusicBrainzRelease, toc: TOC) {
+        self.init(genre: genre == release.genre ? nil : genre)
         if named.title != release.title { album = named.title }
         if named.artist != release.artist { albumArtist = named.artist }
         if let date = named.date, date != release.date { self.date = date }
@@ -211,7 +222,7 @@ public struct MetadataEdits: Equatable, Sendable {
 
 extension MetadataEdits: Codable {
     private enum CodingKeys: String, CodingKey {
-        case album, albumArtist, date, tracks
+        case album, albumArtist, date, genre, tracks
     }
 
     /// Tracks are keyed by their number as text ("3"), so the JSON reads as a map.
@@ -220,6 +231,7 @@ extension MetadataEdits: Codable {
         album = try container.decodeIfPresent(String.self, forKey: .album)
         albumArtist = try container.decodeIfPresent(String.self, forKey: .albumArtist)
         date = try container.decodeIfPresent(String.self, forKey: .date)
+        genre = try container.decodeIfPresent(String.self, forKey: .genre)
         let byName = try container.decodeIfPresent([String: Track].self, forKey: .tracks) ?? [:]
         tracks = Dictionary(uniqueKeysWithValues: byName.compactMap { key, value in Int(key).map { ($0, value) } })
     }
@@ -229,6 +241,7 @@ extension MetadataEdits: Codable {
         try container.encodeIfPresent(album, forKey: .album)
         try container.encodeIfPresent(albumArtist, forKey: .albumArtist)
         try container.encodeIfPresent(date, forKey: .date)
+        try container.encodeIfPresent(genre, forKey: .genre)
         let kept = tracks.filter { !$0.value.isEmpty }
         if !kept.isEmpty {
             try container.encode(
@@ -422,6 +435,6 @@ extension MusicBrainzRelease {
             disambiguation: nil, labels: [], releaseGroup: nil,
             media: [
                 .init(position: 1, format: "CD", title: nil, discIDs: [toc.musicBrainzDiscID], tracks: tracks)
-            ], hasFrontCover: false)
+            ], hasFrontCover: false, genre: cdText?.genreName)
     }
 }

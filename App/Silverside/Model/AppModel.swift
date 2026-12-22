@@ -61,20 +61,28 @@ final class AppModel {
     /// with the newest rip first. Kept, as `allRips` is.
     private(set) var sets: [RipSet] = []
 
+    /// The genres of every album in the history, to offer for another. Kept, as `allRips` is.
+    private(set) var usedGenres: [String] = []
+
     /// Goes up when `allRips` or `sets` change, for a table that keeps its rows.
     private(set) var listsVersion = 0
 
     private func listsChanged() {
         listsVersion += 1
         allRips = (recentRips + offlineRips + missingRips).sorted { $0.report.date > $1.report.date }
+        usedGenres = GenreSuggestions.used(in: allRips.compactMap(\.genre))
         sets = RipSet.sets(
             in: recentRips.map { .init(folder: $0.folder, file: $0.file, report: $0.report, hasAudio: $0.hasAudio) },
             editsStore: ReleaseEditsStore()
         ).sorted { $0.lastRipped > $1.lastRipped }
     }
 
-    /// A set's album names changed: the sidebar and the sets' table show the new ones.
-    func setNamesChanged() { listsChanged() }
+    /// A set's album names or genre changed: the sets show the new ones at once. The rips keep
+    /// their names from the last scan, so a new one brings them, and `usedGenres`, up to date.
+    func setNamesChanged() {
+        listsChanged()
+        refreshRecentRips()
+    }
 
     /// The history's search and order, and the sets', kept here so that Back to the table finds
     /// them as they were.

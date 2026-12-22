@@ -507,10 +507,12 @@ extension DiscEncoder {
             throw EncodingError.noRelease(file.deletingLastPathComponent())
         }
         let toc = try TOC(ctdbTOCString: report.toc)
-        let named = MetadataEdits.current(forReportAt: file, release: set, store: editsStore).applied(to: set, toc: toc)
         let single = MusicBrainzRelease.manual(toc: toc, cdText: report.cdText)
+        let current = MetadataEdits.current(forReportAt: file, release: set, store: editsStore)
+        let kept = MetadataEdits(
+            keeping: current.applied(to: set, toc: toc), genre: current.genre, on: single, toc: toc)
         return try changeRelease(
-            reportAt: file, to: single, edits: MetadataEdits(keeping: named, on: single, toc: toc), library: library,
+            reportAt: file, to: single, edits: kept, library: library,
             editsStore: editsStore, coverStore: coverStore, choiceStore: choiceStore)
     }
 
@@ -518,7 +520,7 @@ extension DiscEncoder {
     /// track lengths nearly fit, and MusicBrainz does not have this disc. The rip becomes a disc
     /// of its own (`MusicBrainzRelease.manual`), as one that leaves a custom set does: it keeps
     /// every name it shows now as its own edits, and its cover, and loses the other release's
-    /// IDs, label, barcode, and genre. What the rip kept for the other release goes too: its
+    /// IDs, label, barcode, and genre (one the user typed stays). What the rip kept for the other release goes too: its
     /// album edits, and a cover kept there that was chosen on this disc. A cover chosen on a
     /// disc of that release stays: it is that release's. The disc keeps the answer
     /// (`ReleaseChoiceStore.rememberNoRelease`), so that a lookup of it, in a drive or a rip,
@@ -531,11 +533,12 @@ extension DiscEncoder {
         let folder = file.deletingLastPathComponent()
         guard let other = report.release, !other.isManual else { throw EncodingError.noRelease(folder) }
         let toc = try TOC(ctdbTOCString: report.toc)
-        let named = MetadataEdits.current(forReportAt: file, release: other, store: editsStore)
-            .applied(to: other, toc: toc)
         let single = MusicBrainzRelease.manual(toc: toc, cdText: report.cdText)
+        let current = MetadataEdits.current(forReportAt: file, release: other, store: editsStore)
+        let kept = MetadataEdits(
+            keeping: current.applied(to: other, toc: toc), genre: current.genre, on: single, toc: toc)
         let update = try changeRelease(
-            reportAt: file, to: single, edits: MetadataEdits(keeping: named, on: single, toc: toc), library: library,
+            reportAt: file, to: single, edits: kept, library: library,
             editsStore: editsStore, coverStore: coverStore, choiceStore: choiceStore)
         try editsStore.forget(RipIdentity(report: report), forReleaseID: other.id)
         if coverStore.coverSource(forReleaseID: other.id) == report.toc { try coverStore.forget(releaseID: other.id) }

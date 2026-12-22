@@ -372,7 +372,7 @@ struct DiscInfo {
     /// No Release: none of the releases is this disc, which MusicBrainz does not have; the lookup
     /// found them because their track lengths nearly fit. The disc becomes one of its own, as
     /// a disc that leaves a custom set does: it keeps the names on show as its own edits, and
-    /// the cover the user gave it, but not the release's cover, IDs, label, or genre. The
+    /// the cover the user gave it, but not the release's cover, IDs, label, or own genre. The
     /// answer is kept for the disc (`ReleaseChoiceStore.rememberNoRelease`), so that the rip and
     /// the next lookup choose no release; the picker can still choose one of them again.
     mutating func useNoRelease() async {
@@ -391,7 +391,7 @@ struct DiscInfo {
         lookup = .notFound
         isAmbiguous = false
         namesFromEarlierRip = false
-        edits = MetadataEdits(keeping: shown, on: single, toc: toc)
+        edits = MetadataEdits(keeping: shown, genre: edits.genre, on: single, toc: toc)
         cover = nil
         sleeve = nil
         keptCover = nil
@@ -492,7 +492,7 @@ struct DiscInfo {
         let single = singleRelease
         manual = single
         medium = single.media.first
-        edits = MetadataEdits(keeping: shown, on: single, toc: toc)
+        edits = MetadataEdits(keeping: shown, genre: edits.genre, on: single, toc: toc)
         keptCover = nil
         if let cover { useCover(cover) }
     }

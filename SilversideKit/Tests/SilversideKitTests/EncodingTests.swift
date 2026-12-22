@@ -608,6 +608,30 @@ extension EncodingTests {
         #expect(value("GENRE") == "Rock")
     }
 
+    /// The user's genre replaces the one in an encoded file, and without it MusicBrainz's comes back.
+    @Test func updatesTheGenreInTheFiles() throws {
+        let (folder, library) = try makeRip()
+        let root = folder.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let discJSON = folder.appending(path: "disc.json")
+        try RipReport.update(reportAt: discJSON) { $0.release?.genre = "Big Band" }
+        _ = try DiscEncoder(format: .flac).encode(try RippedDisc(folder: folder), into: library)
+        let id = try #require(try RipReport.read(from: discJSON).release?.id)
+        let edits = ReleaseEditsStore(url: root.appending(path: "edits.json"))
+        func genres() throws -> [String] {
+            let update = try DiscEncoder(format: .flac).updateLibrary(
+                reportAt: discJSON, library: library, editsStore: edits,
+                coverStore: ReleaseCoverStore(folder: root.appending(path: "covers")))
+            return try FLACTags.read(try #require(update.files.first)).filter { $0.key == "GENRE" }.map(\.value)
+        }
+        #expect(try genres() == ["Big Band"])
+        try edits.remember(MetadataEdits(genre: "Jazz"), forReleaseID: id)
+        #expect(try genres() == ["Jazz"])
+        try edits.remember(MetadataEdits(), forReleaseID: id)
+        try MetadataEdits().save(inReportAt: discJSON)
+        #expect(try genres() == ["Big Band"])
+    }
+
     /// *American Beauty*: the deluxe edition's disc 1 and the single-disc edition, encoded into
     /// one album folder while they had one name. Renaming this rip's album moves its files only:
     /// the other edition keeps its folder, report, files, CUE sheet, and cover.
@@ -988,7 +1012,7 @@ extension EncodingTests {
         let otherRip = RipIdentity(toc: "0:1:2", date: Date(timeIntervalSince1970: 0))
         try editsStore.remember(MetadataEdits(album: "Another Disc's"), forReleaseID: other.id, from: otherRip)
         try editsStore.remember(
-            MetadataEdits(albumArtist: "Page McConnell", date: "2007"), forReleaseID: other.id,
+            MetadataEdits(albumArtist: "Page McConnell", date: "2007", genre: "Jam"), forReleaseID: other.id,
             from: RipIdentity(report: report))
         try MetadataEdits(tracks: [1: .init(title: "Beauty of a Broken Heart")]).save(inReportAt: discJSON)
         let cover = CoverImage(data: try Data(contentsOf: folder.appending(path: "cover.jpg")))
@@ -1024,6 +1048,8 @@ extension EncodingTests {
         #expect(release.isManual && release.barcode == nil && release.country == nil)
         let named = try #require(MetadataEdits.read(fromDiscJSONOf: folder)).applied(to: release, toc: toc)
         #expect(named.title == shown.title && named.artist == "Page McConnell" && named.date == "2007")
+        // The user's own genre stays; the other release's would not.
+        #expect(named.genre == "Jam")
         #expect(
             named.medium(for: toc)?.tracks.map(\.title) == ["Beauty of a Broken Heart", "Slipknot!"]
                 && shown.medium(for: toc)?.tracks.map(\.title) == ["Beauty of a Broken Heart", "Slipknot!"])

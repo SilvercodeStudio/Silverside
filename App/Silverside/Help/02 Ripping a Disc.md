@@ -58,8 +58,13 @@ another script), the album's genre, the length, the ISRC from the disc, and the 
 recording ID. All of it goes into the files' tags, and for an earlier rip that was encoded, the
 button also shows the tags in the file itself. The info button beside the header's chips shows the
 release (date, country, status, barcode, labels, release group, discs) and the disc's own codes (the
-disc IDs, MCN, CD-Text, media type). The album, the artist, and each track's title and artist can be
-edited; the rest comes from MusicBrainz as it is.
+disc IDs, MCN, CD-Text, media type). The album, the artist, the date, the genre, and each track's
+title and artist can be edited; the rest comes from MusicBrainz as it is.
+
+The **Genre** field starts with the genre that has the most votes in MusicBrainz. Type another, up to
+40 characters, or choose one from the menu beside it: the album's other genres in MusicBrainz, the
+genres of your earlier rips, and common ones. The whole album has one genre, and every disc of a set
+shares it. Clear the field to go back to MusicBrainz's.
 
 To give a track an artist of its own, as for a guest singer, point at its title and click the add
 artist button at the end of the title's column, or right-click the row outside the title (its number,
@@ -150,7 +155,7 @@ asks whether the discs with their own keep them.
 
 ## Changing an earlier rip
 
-An earlier rip's album, album artist, and date can be edited in its header, and its track titles and
+An earlier rip's album, album artist, date, and genre can be edited in its header, and its track titles and
 artists in its track table, as before a rip. The
 album's names are kept for the release, so a later rip of the same release gets them too, and
 clearing a field puts MusicBrainz's name back. To tell two editions apart in the library, such as a
@@ -165,7 +170,7 @@ change are not touched. A rip that is not encoded yet keeps the names for its en
 names of a set are edited in the set's view, because every disc shares them.
 
 Tags that another program added to FLAC, Apple Lossless, or AAC files stay when Silverside writes the
-files again, such as a genre that you typed in a tag editor where MusicBrainz has none. Where
+files again, such as a genre that you typed in a tag editor where Silverside has none. Where
 Silverside has a value of its own, such as a title, its value replaces the file's, so change those
 names in Silverside. A tag that Silverside wrote before and has no value for now, such as a barcode
 that the release no longer has, goes. MP3, AIFF, and WAV files keep only Silverside's tags.

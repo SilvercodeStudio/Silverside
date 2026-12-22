@@ -43,7 +43,7 @@ struct Metadata: AsyncParsableCommand {
     @Option(
         name: .customLong("set"),
         help: """
-            Change a name: album=..., albumArtist=..., date=..., track3.title=..., or track3.artist=.... Give it more \
+            Change a name: album=..., albumArtist=..., date=..., genre=..., track3.title=..., or track3.artist=.... Give it more \
             than once. An empty value puts the original back. The album's names are kept for the release, so the \
             other discs of a set get them; a track's names need the rip's folder (-i).
             """)
@@ -179,11 +179,14 @@ extension Metadata {
         case "album": edits.album = value
         case "albumArtist", "artist": edits.albumArtist = value
         case "date", "year": edits.date = value
+        case "genre":
+            let genre = GenreSuggestions.genre(typed: text)
+            edits.genre = genre.isEmpty ? nil : genre
         default:
             let parts = key.split(separator: ".")
             guard parts.count == 2, parts[0].hasPrefix("track"), let number = Int(parts[0].dropFirst(5)) else {
                 throw ValidationError(
-                    "Unknown key \"\(key)\": use album, albumArtist, date, trackN.title, or trackN.artist.")
+                    "Unknown key \"\(key)\": use album, albumArtist, date, genre, trackN.title, or trackN.artist.")
             }
             switch parts[1] {
             case "title": edits.setTitle(value, ofTrack: number)
@@ -198,6 +201,7 @@ extension Metadata {
         if edits.album != nil { parts.append("album") }
         if edits.albumArtist != nil { parts.append("album artist") }
         if edits.date != nil { parts.append("date") }
+        if edits.genre != nil { parts.append("genre") }
         for number in edits.tracks.keys.sorted() {
             if edits.tracks[number]?.title != nil { parts.append("track \(number) title") }
             if edits.tracks[number]?.artist != nil { parts.append("track \(number) artist") }

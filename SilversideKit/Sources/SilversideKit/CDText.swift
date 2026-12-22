@@ -38,6 +38,14 @@ public struct CDText: Codable, Equatable, Sendable {
     /// Nil if the disc has one block.
     public var otherBlocks: [Int: CDText]?
 
+    /// The genre for a tag: the standard's name alone, without the disc's own text, or that
+    /// text if the disc has no code.
+    var genreName: String? {
+        guard let genre else { return nil }
+        return Self.genres.values.first { genre == $0 || genre.hasPrefix($0 + ": ") }
+            ?? GenreSuggestions.genre(typed: genre)
+    }
+
     /// The genres that CD-Text defines, by code.
     static let genres = [
         2: "Adult Contemporary", 3: "Alternative Rock", 4: "Children's", 5: "Classical", 6: "Contemporary Christian",

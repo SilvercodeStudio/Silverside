@@ -74,6 +74,7 @@ struct TrackTable: View {
                 }
             }
             .alternatingRowBackgrounds(.disabled)
+            .contextMenu(forSelectionType: Int.self, menu: rowMenu)
             .onChange(of: columns) { TrackColumns.copyVisibility(from: columns, to: &ripColumns) }
             .onDisappear(perform: TrackColumns.forgetWidths)
         } else {
@@ -81,6 +82,7 @@ struct TrackTable: View {
                 discColumns
             }
             .alternatingRowBackgrounds(.disabled)
+            .contextMenu(forSelectionType: Int.self, menu: rowMenu)
         }
     }
 
@@ -152,7 +154,10 @@ struct TrackTable: View {
     }
 
     private func titleCell(_ track: DiscInfo.Track) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        TrackNameCell(
+            number: track.number, canAddArtist: canEdit && canAddArtist(track),
+            isSelected: tableSelection.contains(track.number), addArtist: addArtist
+        ) {
             if canEdit {
                 let title = title(of: track.number, shown: track.title)
                 NameTextField(
@@ -160,7 +165,7 @@ struct TrackTable: View {
                     tabOrder: { fieldOrder }, pending: slot.pendingNames
                 ) { title.wrappedValue = $0 }
                 // The artist's field shows when the track has an artist of its own, or on request.
-                if track.artist != nil || artistRows.contains(track.number) || isCompilation {
+                if !canAddArtist(track) {
                     let artist = artist(of: track.number)
                     NameTextField(
                         value: artist.wrappedValue, prompt: "Track artist", field: .artist(track.number),
@@ -174,19 +179,39 @@ struct TrackTable: View {
                 if let artist = track.artist { Text(artist).font(.caption).foregroundStyle(.secondary) }
             }
         }
-        .contextMenu {
-            if canEdit {
-                if track.artist == nil && !artistRows.contains(track.number) && !isCompilation {
-                    Button("Add Track Artist") { artistRows.insert(track.number) }
-                }
-                Button("Clear This Track's Edits") {
-                    slot.disc?.edits.setTitle(nil, ofTrack: track.number)
-                    slot.disc?.edits.setArtist(nil, ofTrack: track.number)
-                    artistRows.remove(track.number)
-                }
-                .disabled(slot.disc?.edits.tracks[track.number] == nil)
-            }
+    }
+
+    /// The menu of the rows a right-click is on: a right-click on a name opens the field's own menu.
+    @ViewBuilder private func rowMenu(_ numbers: Set<Int>) -> some View {
+        if canEdit {
+            let tracks = rows.filter { $0.number > 0 && numbers.contains($0.number) }
+            TrackNameMenu(
+                numbers: tracks.map(\.number),
+                canAddArtist: { number in tracks.contains { $0.number == number && canAddArtist($0) } },
+                hasEdits: { slot.disc?.edits.tracks[$0] != nil }, addArtist: addArtist, clearEdits: clearEdits)
         }
+    }
+
+    /// Puts back MusicBrainz's names for the tracks.
+    private func clearEdits(_ numbers: [Int]) {
+        for number in numbers {
+            slot.disc?.edits.setTitle(nil, ofTrack: number)
+            slot.disc?.edits.setArtist(nil, ofTrack: number)
+        }
+        artistRows.subtract(numbers)
+    }
+
+    /// The track has no artist's field yet: no artist of its own, none asked for, not a compilation.
+    private func canAddArtist(_ track: DiscInfo.Track) -> Bool {
+        track.artist == nil && !artistRows.contains(track.number) && !isCompilation
+    }
+
+    /// Opens the tracks' artist fields, and puts the typing in the first.
+    private func addArtist(_ numbers: [Int]) {
+        artistRows.formUnion(numbers)
+        guard let first = numbers.first else { return }
+        // The field shows after this update; focused now, it would not be there yet.
+        DispatchQueue.main.async { focusedName = .artist(first) }
     }
 
     /// A track plays while the drive is free: not during a rip, a repair, or a drive test.
@@ -287,6 +312,65 @@ enum TrackColumns {
     ) {
         for id in optional where target[visibility: id] != source[visibility: id] {
             target[visibility: id] = source[visibility: id]
+        }
+    }
+}
+
+/// A track's name fields, with a button that adds an artist to the track, shown while the
+/// pointer is over the cell or its row is selected. A right-click on a name opens the text
+/// field's own menu, not the row's, so the row's menu cannot be the only way to add one.
+struct TrackNameCell<Fields: View>: View {
+    var number: Int
+    /// The track has no artist's field yet, and its names can be edited.
+    var canAddArtist: Bool
+    var isSelected: Bool
+    /// Opens the artist's field of the tracks given.
+    var addArtist: ([Int]) -> Void
+    @ViewBuilder var fields: Fields
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) { fields }
+            if canAddArtist {
+                let shown = isHovered || isSelected
+                Button {
+                    addArtist([number])
+                } label: {
+                    Image(systemName: "person.badge.plus").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Add Track Artist")
+                .accessibilityLabel("Add an artist to track \(number)")
+                .opacity(shown ? 1 : 0)
+                .allowsHitTesting(shown)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// The menu of a track table's rows: an artist for the tracks without one, and their edits cleared.
+struct TrackNameMenu: View {
+    /// The tracks the menu is for, in order; no hidden track.
+    var numbers: [Int]
+    var canAddArtist: (Int) -> Bool
+    var hasEdits: (Int) -> Bool
+    var addArtist: ([Int]) -> Void
+    var clearEdits: ([Int]) -> Void
+
+    var body: some View {
+        let adding = numbers.filter(canAddArtist)
+        if !adding.isEmpty {
+            Button(adding.count == 1 ? "Add Track Artist" : "Add Track Artists") { addArtist(adding) }
+        }
+        if !numbers.isEmpty {
+            let edited = numbers.filter(hasEdits)
+            Button(numbers.count == 1 ? "Clear This Track's Edits" : "Clear These Tracks' Edits") {
+                clearEdits(edited)
+            }
+            .disabled(edited.isEmpty)
         }
     }
 }

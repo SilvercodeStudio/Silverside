@@ -61,6 +61,12 @@ release (date, country, status, barcode, labels, release group, discs) and the d
 disc IDs, MCN, CD-Text, media type). The album, the artist, and each track's title and artist can be
 edited; the rest comes from MusicBrainz as it is.
 
+To give a track an artist of its own, as for a guest singer, point at its title and click the add
+artist button at the end of the title's column, or right-click the row outside the title (its number,
+time, or status) and choose Add Track Artist. Select several rows first to add an artist field to
+each. The same menu clears a track's edits, back to MusicBrainz's names. On a compilation, every
+track already has its artist's field.
+
 ## Playing a track
 
 The play button at the start of a track's row plays it from the disc, read the way a rip reads it,
@@ -145,7 +151,7 @@ asks whether the discs with their own keep them.
 ## Changing an earlier rip
 
 An earlier rip's album, album artist, and date can be edited in its header, and its track titles and
-artists in its track table, as before a rip; a track's menu adds an artist or clears its edits. The
+artists in its track table, as before a rip. The
 album's names are kept for the release, so a later rip of the same release gets them too, and
 clearing a field puts MusicBrainz's name back. To tell two editions apart in the library, such as a
 remaster and the first CD, change the album name of one: if both were encoded into one album folder,

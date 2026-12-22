@@ -60,6 +60,8 @@ struct ResultsView: View {
     @FocusState private var focusedName: NameField?
     /// Tracks whose artist field shows, though they have no artist of their own.
     @State private var artistRows: Set<Int> = []
+    /// The track table's selected rows, by track number.
+    @State private var selection: Set<Int> = []
 
     private var toc: TOC? { try? TOC(ctdbTOCString: report.toc) }
 
@@ -795,9 +797,12 @@ struct ResultsView: View {
 
     @ViewBuilder private func editableTitleCell(_ track: RipReport.Track) -> some View {
         let shown = tracks(of: shownRelease)[track.number]
-        let ownArtist = shown.flatMap { $0.artist != shownRelease?.artist ? $0.artist : nil }
-        VStack(alignment: .leading, spacing: 1) {
-            if canEditNames, shown != nil {
+        let editable = canEditNames && shown != nil
+        TrackNameCell(
+            number: track.number, canAddArtist: editable && canAddArtist(track.number),
+            isSelected: selection.contains(track.number), addArtist: addArtist
+        ) {
+            if editable {
                 let title = title(of: track.number)
                 NameTextField(
                     value: title.wrappedValue, field: .title(track.number), focus: $focusedName,
@@ -806,7 +811,7 @@ struct ResultsView: View {
                     title.wrappedValue = $0
                     saveNames()
                 }
-                if ownArtist != nil || artistRows.contains(track.number) || shownRelease?.isCompilation == true {
+                if !canAddArtist(track.number) {
                     let artist = artist(of: track.number)
                     NameTextField(
                         value: artist.wrappedValue, prompt: "Track artist", field: .artist(track.number),
@@ -819,22 +824,49 @@ struct ResultsView: View {
                 }
             } else {
                 Text(titles[track.number] ?? track.file)
-                if let ownArtist { Text(ownArtist).font(.caption).foregroundStyle(.secondary) }
+                if let ownArtist = ownArtist(of: track.number) {
+                    Text(ownArtist).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
-        .contextMenu {
-            if canEditNames, shown != nil {
-                if ownArtist == nil && !artistRows.contains(track.number) && shownRelease?.isCompilation != true {
-                    Button("Add Track Artist") { artistRows.insert(track.number) }
-                }
-                Button("Clear This Track's Edits") {
-                    edits.setTitle(nil, ofTrack: track.number)
-                    edits.setArtist(nil, ofTrack: track.number)
-                    artistRows.remove(track.number)
-                }
-                .disabled(edits.tracks[track.number] == nil)
-            }
+    }
+
+    /// The release's artist for a track, when it is not the album's.
+    private func ownArtist(of number: Int) -> String? {
+        tracks(of: shownRelease)[number].flatMap { $0.artist != shownRelease?.artist ? $0.artist : nil }
+    }
+
+    /// The track has no artist's field yet: no artist of its own, none asked for, not a compilation.
+    private func canAddArtist(_ number: Int) -> Bool {
+        ownArtist(of: number) == nil && !artistRows.contains(number) && shownRelease?.isCompilation != true
+    }
+
+    /// Opens the tracks' artist fields, and puts the typing in the first.
+    private func addArtist(_ numbers: [Int]) {
+        artistRows.formUnion(numbers)
+        guard let first = numbers.first else { return }
+        // The field shows after this update; focused now, it would not be there yet.
+        DispatchQueue.main.async { focusedName = .artist(first) }
+    }
+
+    /// The menu of the rows a right-click is on: a right-click on a name opens the field's own menu.
+    @ViewBuilder private func rowMenu(_ numbers: Set<Int>) -> some View {
+        if canEditNames {
+            let shown = tracks(of: shownRelease)
+            TrackNameMenu(
+                numbers: numbers.filter { $0 > 0 && shown[$0] != nil }.sorted(), canAddArtist: canAddArtist,
+                hasEdits: { edits.tracks[$0] != nil }, addArtist: addArtist, clearEdits: clearEdits)
         }
+    }
+
+    /// Puts back MusicBrainz's names for the tracks, and saves them.
+    private func clearEdits(_ numbers: [Int]) {
+        for number in numbers {
+            edits.setTitle(nil, ofTrack: number)
+            edits.setArtist(nil, ofTrack: number)
+        }
+        artistRows.subtract(numbers)
+        saveNames()
     }
 
     /// A binding to a track's title edit: MusicBrainz's title, or an empty one, clears the edit.
@@ -869,7 +901,7 @@ struct ResultsView: View {
     }
 
     private var table: some View {
-        Table(rows, columnCustomization: $columns) {
+        Table(rows, selection: $selection, columnCustomization: $columns) {
             TableColumn("") { track in
                 if let url = audioURL(of: track) {
                     PlayButton(player: model.player, source: .file(url)) {
@@ -932,6 +964,7 @@ struct ResultsView: View {
             }
         }
         .alternatingRowBackgrounds(.disabled)
+        .contextMenu(forSelectionType: Int.self, menu: rowMenu)
         .onChange(of: columns) { TrackColumns.copyVisibility(from: columns, to: &driveColumns) }
         .onDisappear(perform: TrackColumns.forgetWidths)
     }

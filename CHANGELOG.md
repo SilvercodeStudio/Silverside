@@ -15,6 +15,11 @@ command-line tool.
 
 ### Fixed
 
+- Add Track Artist could not be reached: a right-click on a track's title
+  opened the text menu instead. A button at the end of the title's column
+  now adds a track artist when you point at the row or select it, and a
+  right-click elsewhere on the row opens the track's menu, for several
+  selected tracks too.
 - Change Release could start while other work on the library ran, if that
   work began while MusicBrainz was answering, and both then changed files at
   once. It now says that the release was not changed.

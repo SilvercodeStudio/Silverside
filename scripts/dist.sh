@@ -189,7 +189,8 @@ key=$("$SPARKLE_BIN/generate_keys" --account "$KEY_ACCOUNT" -p 2>/dev/null || tr
 
 # generate_appcast works in a folder: the feed as it is, the new disk image, and its notes (the
 # CHANGELOG entry without its heading), which it embeds as Markdown. It keeps the older items,
-# whose files are not there, and signs the feed, as the app's Info.plist asks.
+# whose files are not there (all of them with --maximum-versions 0; by default, only the newest
+# three versions stay), and signs the feed, as the app's Info.plist asks.
 FEED_DIR="$DIST/feed"
 mkdir -p "$FEED_DIR"
 cp "$DMG" "$FEED_DIR/"
@@ -197,8 +198,8 @@ NOTES="$FEED_DIR/Silverside-$VERSION.md"
 awk -v heading="## $VERSION " 'index($0, heading) == 1 {on = 1; next} on && /^## / {exit} on' CHANGELOG.md >"$NOTES"
 if [ -f "$FEED_FILE" ]; then cp "$FEED_FILE" "$FEED_DIR/appcast.xml"; fi
 echo "Signing the feed (the Keychain may ask to let generate_appcast use the key)..."
-"$SPARKLE_BIN/generate_appcast" --account "$KEY_ACCOUNT" --maximum-deltas 0 --embed-release-notes \
-    --download-url-prefix "$RELEASES/$VERSION/" --link https://silverside.app "$FEED_DIR"
+"$SPARKLE_BIN/generate_appcast" --account "$KEY_ACCOUNT" --maximum-versions 0 --maximum-deltas 0 \
+    --embed-release-notes --download-url-prefix "$RELEASES/$VERSION/" --link https://silverside.app "$FEED_DIR"
 grep "$RELEASES/$VERSION/Silverside-$VERSION.dmg\"" "$FEED_DIR/appcast.xml" | grep -q "sparkle:edSignature=" ||
     { echo "The feed's item for $VERSION has no signature: $FEED_DIR/appcast.xml"; exit 1; }
 cp "$FEED_DIR/appcast.xml" "$FEED_FILE"

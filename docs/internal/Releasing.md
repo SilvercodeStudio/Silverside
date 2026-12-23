@@ -103,7 +103,13 @@ and `sign_update --verify`. The steps by hand:
 6. **Publish the feed:** commit `docs/site/appcast.xml` alone ("Publish 0.9.7
    in the update feed") and push `main`. The Pages workflow publishes it in a
    minute or two; `curl -s https://silverside.app/appcast.xml` then shows the
-   new item.
+   new item (Pages caches a file for up to 10 minutes).
+   - **Check this every time:** the push succeeds even when the deploy fails,
+     and the site then goes on offering the old version. GitHub's deploy step
+     sometimes fails with `No artifacts named "github-pages" were found`. The
+     workflow tries once more by itself; if that fails too, run it again until
+     it works: `gh run list --workflow pages.yml --limit 1` shows the run's
+     ID, and `gh run rerun <ID>` runs it (0.9.12 took two).
 7. **Check the update** on a Mac with the release before: Silverside › Check
    for Updates… finds the new version, shows its notes, installs it, and opens
    it again; About shows the new version. Install a test copy from the disk

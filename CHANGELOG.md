@@ -3,7 +3,7 @@
 What changed in each version of Silverside, the app and the `silverside`
 command-line tool.
 
-## 0.9.12 (not released yet)
+## 0.9.12 (2026-12-23)
 
 Adds custom genres and fixes for assigning track artists.
 
